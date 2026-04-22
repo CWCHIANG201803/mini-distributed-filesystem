@@ -1,0 +1,7 @@
+{
+  "name": "gfs-lite",
+  "version": "0.1.0",
+  "dependencies": [
+    "grpc"
+  ]
+}   

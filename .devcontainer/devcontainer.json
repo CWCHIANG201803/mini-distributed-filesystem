@@ -1,0 +1,20 @@
+{
+  "name": "GFS C++ Dev Environment",
+  "image": "mcr.microsoft.com/devcontainers/cpp:1-ubuntu-22.04",
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "editor.formatOnSave": true
+      },
+      "extensions": [
+        "ms-vscode.cpptools",
+        "ms-vscode.cpptools-themes",
+        "ms-vscode.cmake-tools",
+        "twxs.cmake",
+        "zxh404.vscode-proto3" 
+      ]
+    }
+  },
+  "postCreateCommand": "git clone https://github.com/microsoft/vcpkg.git /home/vscode/vcpkg && /home/vscode/vcpkg/bootstrap-vcpkg.sh",
+  "remoteUser": "vscode"
+}

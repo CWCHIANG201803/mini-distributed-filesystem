@@ -1,0 +1,23 @@
+syntax = "proto3";
+
+package gfs;
+
+// ChunkServer 發送給 Master 的心跳請求
+message HeartbeatRequest {
+    string chunkserver_id = 1;      // ChunkServer 的唯一識別 (通常用 IP:Port)
+    int64 total_space = 2;          // 節點總容量 (Bytes)
+    int64 used_space = 3;           // 節點已使用容量 (Bytes)
+    // 備註：之後實作進階功能時，可以在這裡加上 repeated string chunk_handles 來回報持有的檔案區塊
+}
+
+// Master 回覆給 ChunkServer 的訊息
+message HeartbeatReply {
+    bool success = 1;               // Master 是否成功接收並更新狀態
+    // 備註：之後可以在這裡加上 Master 對 ChunkServer 下達的指令 (例如刪除垃圾 Chunk)
+}
+
+// 定義 Master 提供的 RPC 服務介面
+service MasterService {
+    // 接收來自 ChunkServer 的心跳
+    rpc SendHeartbeat (HeartbeatRequest) returns (HeartbeatReply) {}
+}
