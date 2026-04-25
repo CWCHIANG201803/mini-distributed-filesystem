@@ -5,6 +5,7 @@
 #include <thread>
 #include <chrono>
 #include <atomic>
+#include "namespace_manager.h"
 
 enum class ServerState
 {
@@ -34,4 +35,9 @@ private:
 
     std::thread sweeper_thread_;
     void SweeperLoop();
+
+    std::unique_ptr<MetadataNode> root_;
+    std::shared_mutex tree_mtx_;
+
+    NamespaceManager namespace_manager_;
 };

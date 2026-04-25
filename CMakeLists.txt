@@ -32,7 +32,7 @@ add_executable(chunkserver src/chunkserver_main.cpp src/chunkserver.cpp ${PROTO_
 target_link_libraries(chunkserver PRIVATE gRPC::grpc++ protobuf::libprotobuf)
 target_include_directories(chunkserver PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
-add_executable(master src/master_main.cpp src/master.cpp ${PROTO_SRC} ${GRPC_SRC})
+add_executable(master src/master_main.cpp src/master.cpp src/namespace_manager.cpp ${PROTO_SRC} ${GRPC_SRC})
 target_link_libraries(master PRIVATE gRPC::grpc++ protobuf::libprotobuf)
 target_include_directories(master PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
@@ -42,7 +42,7 @@ enable_testing()
 find_package(GTest CONFIG REQUIRED)
 
 # 3. 建立測試用的執行檔 (假設我們等下把測試代碼放在 tests 資料夾裡)
-add_executable(gfs_test tests/master_test.cpp src/master.cpp ${PROTO_SRC} ${GRPC_SRC})
+add_executable(gfs_test tests/master_test.cpp src/master.cpp src/namespace_manager.cpp ${PROTO_SRC} ${GRPC_SRC})
 
 # 4. 連結 gtest 函式庫，以及原本的 gRPC 依賴
 target_link_libraries(gfs_test PRIVATE

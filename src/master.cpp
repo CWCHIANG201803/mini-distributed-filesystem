@@ -4,6 +4,8 @@
 Master::Master() : sweeper_thread_(&Master::SweeperLoop, this)
 {
     std::cout << "init the master" << std::endl;
+    root_ = std::make_unique<MetadataNode>();
+    root_->type = NodeType::DIRECTORY;
 }
 
 Master::~Master()

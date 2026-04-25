@@ -1,0 +1,39 @@
+#pragma once
+#include <string>
+#include <vector>
+#include <unordered_map>
+#include <memory>
+#include <shared_mutex>
+#include <thread>
+#include <chrono>
+#include <atomic>
+#include <mutex>
+
+enum class NodeType
+{
+    FILE,
+    DIRECTORY
+};
+
+struct MetadataNode
+{
+    NodeType type;
+    std::vector<std::string> chunk_handles;
+    std::unordered_map<std::string, std::unique_ptr<MetadataNode>> children;
+};
+
+class NamespaceManager
+{
+public:
+    NamespaceManager();
+
+    // 這兩個現在是公開的，測試程式可以直接呼叫它們！
+    MetadataNode *CreateNode(const std::string &path, NodeType type);
+    MetadataNode *FindNode(const std::string &path);
+
+private:
+    std::unique_ptr<MetadataNode> root_;
+    std::shared_mutex tree_mtx_;
+
+    std::vector<std::string> SplitPath(const std::string &path);
+};
