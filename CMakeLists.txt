@@ -66,3 +66,23 @@ target_include_directories(gfs_test PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
 
 # 5. 註冊測試給 CTest (CMake 內建的測試跑者)
 add_test(NAME GfsLiteTests COMMAND gfs_test)
+
+# ==========================================================
+# 2. 編譯真正的主程式執行檔 (新增這個區塊)
+# ==========================================================
+add_executable(gfs_main
+    src/main.cpp
+    src/master.cpp
+    src/namespace_manager.cpp
+    src/chunkserver.cpp
+    ${PROTO_SRC}
+    ${GRPC_SRC}
+)
+
+target_link_libraries(gfs_main
+    PRIVATE
+    gRPC::grpc++
+    protobuf::libprotobuf
+)
+
+target_include_directories(gfs_main PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
