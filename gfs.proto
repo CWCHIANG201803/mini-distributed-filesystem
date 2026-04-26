@@ -16,8 +16,20 @@ message HeartbeatReply {
     // 備註：之後可以在這裡加上 Master 對 ChunkServer 下達的指令 (例如刪除垃圾 Chunk)
 }
 
+message CreateFileRequest {
+    string filename = 1;
+    int64 chunkIndex = 2;
+}
+
+message CreateFileReply {
+    bool success = 1;
+    string chunk_handle = 2;
+    repeated string replica_locations = 3;
+}
+
 // 定義 Master 提供的 RPC 服務介面
 service MasterService {
     // 接收來自 ChunkServer 的心跳
     rpc SendHeartbeat (HeartbeatRequest) returns (HeartbeatReply) {}
+    rpc CreateFile(CreateFileRequest) returns (CreateFileReply) {}
 }
