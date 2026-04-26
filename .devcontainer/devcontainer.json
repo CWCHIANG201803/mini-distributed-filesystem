@@ -11,10 +11,16 @@
         "ms-vscode.cpptools-themes",
         "ms-vscode.cmake-tools",
         "twxs.cmake",
-        "zxh404.vscode-proto3" 
+        "zxh404.vscode-proto3"
       ]
     }
   },
   "postCreateCommand": "git clone https://github.com/microsoft/vcpkg.git /home/vscode/vcpkg && /home/vscode/vcpkg/bootstrap-vcpkg.sh",
-  "remoteUser": "vscode"
+  "remoteUser": "vscode",
+  "capAdd": [
+    "SYS_PTRACE"
+  ],
+  "securityOpt": [
+    "seccomp=unconfined"
+  ]
 }
