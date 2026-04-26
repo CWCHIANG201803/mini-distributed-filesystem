@@ -44,6 +44,7 @@ find_package(GTest CONFIG REQUIRED)
 add_executable(gfs_test
     tests/master_test.cpp
     tests/namespace_manager_test.cpp
+    tests/chunkserver_test.cpp
     src/master.cpp
     src/namespace_manager.cpp
     src/chunkserver.cpp
@@ -55,6 +56,7 @@ add_executable(gfs_test
 target_link_libraries(gfs_test
     PRIVATE
     GTest::gtest_main
+    GTest::gmock  # <--- Add gmock library
     gRPC::grpc++
     protobuf::libprotobuf
 )
