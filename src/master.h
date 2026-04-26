@@ -27,6 +27,7 @@ public:
     Master();
     ~Master();
     ::grpc::Status SendHeartbeat(::grpc::ServerContext *context, const ::gfs::HeartbeatRequest *request, ::gfs::HeartbeatReply *response) override;
+    ::grpc::Status CreateFile(grpc::ServerContext *context, const gfs::CreateFileRequest *request, gfs::CreateFileReply *response) override;
 
 private:
     std::unordered_map<std::string, ChunkServerInfo> chunkServerInfo_;
@@ -40,4 +41,6 @@ private:
     std::shared_mutex tree_mtx_;
 
     NamespaceManager namespace_manager_;
+
+    std::atomic<uint64_t> nextChunkHandle_{1000};
 };

@@ -41,16 +41,25 @@ enable_testing()
 # find gtest package
 find_package(GTest CONFIG REQUIRED)
 
-# 3. 建立測試用的執行檔 (假設我們等下把測試代碼放在 tests 資料夾裡)
-add_executable(gfs_test tests/master_test.cpp src/master.cpp src/namespace_manager.cpp ${PROTO_SRC} ${GRPC_SRC})
+add_executable(gfs_test
+    tests/master_test.cpp
+    tests/namespace_manager_test.cpp
+    src/master.cpp
+    src/namespace_manager.cpp
+    src/chunkserver.cpp
+    ${PROTO_SRC}
+    ${GRPC_SRC}
+)
 
-# 4. 連結 gtest 函式庫，以及原本的 gRPC 依賴
-target_link_libraries(gfs_test PRIVATE
-    GTest::gtest
+# 確保你的 target 有連結到 gRPC 和 GTest 的函式庫
+target_link_libraries(gfs_test
+    PRIVATE
     GTest::gtest_main
     gRPC::grpc++
     protobuf::libprotobuf
 )
+
+
 target_include_directories(gfs_test PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
 
 # 5. 註冊測試給 CTest (CMake 內建的測試跑者)

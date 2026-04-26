@@ -1,80 +1,105 @@
 #include <gtest/gtest.h>
-#include "master.h"
 #include <grpcpp/grpcpp.h>
+#include "master.h"
 
-// 測試 Master 類別的初始化是否正常
-TEST(MasterTest, InitializationTest)
+// Test Fixture class for MasterService
+class MasterServiceTest : public ::testing::Test
 {
-    // 1. 準備被測試的物件
-    Master master;
-    // 2. 準備 gRPC 函式需要的三個參數
+protected:
+    // Variables here will be freshly instantiated before each TEST_F runs,
+    // ensuring complete isolation between test cases.
+    Master master_;
+    grpc::ServerContext context_;
+    gfs::CreateFileRequest request_;
+    gfs::CreateFileReply reply_;
+
+    // SetUp() runs automatically before each TEST_F
+    void SetUp() override
+    {
+        // Set default request parameters
+        request_.set_filename("/client/data.txt");
+    }
+
+    // Helper function to simulate ChunkServers sending heartbeats
+    void RegisterFakeChunkServers(int count)
+    {
+        for (int i = 1; i <= count; ++i)
+        {
+            grpc::ServerContext hb_context;
+            gfs::HeartbeatRequest hb_req;
+            gfs::HeartbeatReply hb_reply;
+            hb_req.set_chunkserver_id("192.168.0." + std::to_string(100 + i) + ":50051");
+            master_.SendHeartbeat(&hb_context, &hb_req, &hb_reply);
+        }
+    }
+};
+
+// ===================================================================
+// Test 1: Single Responsibility - Fail when no ChunkServers are available
+// ===================================================================
+TEST_F(MasterServiceTest, CreateFile_FailsWhenNoChunkServers)
+{
+    // Act: Call CreateFile without registering any ChunkServers
+    grpc::Status status = master_.CreateFile(&context_, &request_, &reply_);
+
+    // Assert: Network is OK, but business logic should fail
+    EXPECT_TRUE(status.ok());
+    EXPECT_FALSE(reply_.success());
+}
+
+// ===================================================================
+// Test 2: Single Responsibility - Succeed when enough ChunkServers exist
+// ===================================================================
+TEST_F(MasterServiceTest, CreateFile_SucceedsWithEnoughChunkServers)
+{
+    // Arrange: Register 3 fake ChunkServers
+    RegisterFakeChunkServers(3);
+
+    // Act (The fake client sends the create file request)
+    grpc::Status status = master_.CreateFile(&context_, &request_, &reply_);
+
+    // Assert: Both network and business logic should succeed
+    EXPECT_TRUE(status.ok());
+    EXPECT_TRUE(reply_.success());
+    EXPECT_EQ(reply_.replica_locations_size(), 3);
+}
+
+// ===================================================================
+// Test 3: Single Responsibility - Verify Chunk Handle allocation logic
+// ===================================================================
+TEST_F(MasterServiceTest, CreateFile_AllocatesUniqueChunkHandles)
+{
+    // Arrange
+    RegisterFakeChunkServers(3);
+
+    // Act 1: First creation (The fake client sends the create file request)
+    master_.CreateFile(&context_, &request_, &reply_);
+    EXPECT_EQ(reply_.chunk_handle(), "ch-1000");
+
+    // Act 2: Second creation requires fresh Context and Reply objects
+    grpc::ServerContext context2;
+    gfs::CreateFileReply reply2;
+    master_.CreateFile(&context2, &request_, &reply2);
+
+    // Assert: Verify the atomic counter incremented correctly
+    EXPECT_EQ(reply2.chunk_handle(), "ch-1001");
+}
+
+TEST_F(MasterServiceTest, ProcessHeartbeatSuccessfully)
+{
+    // Arrange: Prepare local variables specifically for the Heartbeat RPC
+    // Note: We use local variables here because the fixture's variables
+    // are for CreateFile.
     grpc::ServerContext context;
     gfs::HeartbeatRequest request;
     gfs::HeartbeatReply reply;
+
     request.set_chunkserver_id("192.168.0.1:50051");
-    ::grpc::Status status = master.SendHeartbeat(&context, &request, &reply);
+
+    // Act: Call the SendHeartbeat RPC on the shared, clean master_ instance
+    ::grpc::Status status = master_.SendHeartbeat(&context, &request, &reply);
+
+    // Assert: Network status should be OK and business logic should return success
     EXPECT_TRUE(status.ok());
     EXPECT_TRUE(reply.success());
-}
-
-// 測試 Master 內部的目錄樹路徑解析引擎
-TEST(MasterTest, PathResolutionTest)
-{
-    NamespaceManager manager;
-
-    // 1. 測試建立深層目錄 (應該要自動建立 /user 和 /jiang)
-    auto dir_node = manager.CreateNode("/user/jiang", NodeType::DIRECTORY);
-    EXPECT_NE(dir_node, nullptr); // 確保回傳不是空指標
-    EXPECT_EQ(dir_node->type, NodeType::DIRECTORY);
-
-    // 2. 測試在現有目錄下建立檔案
-    auto file_node = manager.CreateNode("/user/jiang/data.txt", NodeType::FILE);
-    EXPECT_NE(file_node, nullptr);
-    EXPECT_EQ(file_node->type, NodeType::FILE);
-
-    // 3. 測試尋找存在的檔案
-    auto found_node = manager.FindNode("/user/jiang/data.txt");
-    EXPECT_NE(found_node, nullptr);
-    EXPECT_EQ(found_node->type, NodeType::FILE);
-
-    // 4. 測試尋找存在的目錄
-    auto found_dir = manager.FindNode("/user");
-    EXPECT_NE(found_dir, nullptr);
-    EXPECT_EQ(found_dir->type, NodeType::DIRECTORY);
-
-    // 5. 測試尋找「不存在」的檔案
-    auto not_found = manager.FindNode("/user/fake.txt");
-    EXPECT_EQ(not_found, nullptr); // 找不到應該要回傳 nullptr
-}
-
-// 測試 Master 的 gRPC 介面：CreateFile
-TEST(MasterServiceTest, CreateFileRpcTest)
-{
-    Master master; // 我們的待測物 (System Under Test)
-
-    // 1. 準備 gRPC 必備的三本柱：Context, Request, Reply
-    grpc::ServerContext context;
-    gfs::CreateFileRequest request;
-    gfs::CreateFileReply reply;
-
-    // 2. 設定 Client 想要建立的檔名
-    // (這裡會用到 gRPC 自動生出來的 setter)
-    request.set_filename("/client/app/config.json");
-
-    // 3. 模擬接收到 RPC 呼叫 (直接呼叫 C++ 函式，不走真實網路)
-    grpc::Status status = master.CreateFile(&context, &request, &reply);
-
-    // 4. 驗證 gRPC 的網路狀態是否正常
-    EXPECT_TRUE(status.ok());
-
-    // 5. 驗證我們的業務邏輯 (NamespaceManager) 是否成功建立
-    EXPECT_TRUE(reply.success());
-
-    // 6. 驗證 Master 有沒有正確指派 Chunk 資訊 (驗證我們寫死的假資料)
-    EXPECT_EQ(reply.chunk_handle(), "chunk-9527");
-
-    // 驗證 repeated 欄位的數量與內容
-    EXPECT_EQ(reply.replica_locations_size(), 2);
-    EXPECT_EQ(reply.replica_locations(0), "192.168.0.101:50051");
-    EXPECT_EQ(reply.replica_locations(1), "192.168.0.102:50051");
 }
