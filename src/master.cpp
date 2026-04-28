@@ -3,7 +3,7 @@
 
 Master::Master() : sweeper_thread_(&Master::SweeperLoop, this)
 {
-    std::cout << "init the master" << std::endl;
+    // std::cout << "init the master" << std::endl;
     root_ = std::make_unique<MetadataNode>();
     root_->type = NodeType::DIRECTORY;
 }
@@ -55,7 +55,7 @@ void Master::SweeperLoop()
 {
 
     std::unique_lock<std::shared_mutex> lock(mtx_);
-    std::cout << "get chunk server :" << request->chunkserver_id() << std::endl;
+    std::cout << "[Master] Get chunk server :" << request->chunkserver_id() << std::endl;
 
     auto it = chunkServerInfo_.find(request->chunkserver_id());
     if (it == chunkServerInfo_.end() || it->second.state != ServerState::DEAD)

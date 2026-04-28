@@ -3,7 +3,7 @@
 
 ChunkServer::ChunkServer(std::shared_ptr<grpc::Channel> channel, std::string serverAddress) : stub_(gfs::MasterService::NewStub(channel)), serverAddress_(serverAddress)
 {
-    std::cout << "init the chunk server" << std::endl;
+    std::cout << "[ChunkServer] Init the chunk server " << serverAddress_ << std::endl;
 }
 
 bool ChunkServer::SendHeartbeatOnce()
@@ -24,7 +24,7 @@ bool ChunkServer::SendHeartbeatOnce()
 
 void ChunkServer::Start()
 {
-    std::cout << "[ChunkServer] run start to send heartbeat msg!" << std::endl;
+    std::cout << "[ChunkServer] the server " << serverAddress_ << " run start to send heartbeat msg!" << std::endl;
     while (is_running_)
     {
         SendHeartbeatOnce();

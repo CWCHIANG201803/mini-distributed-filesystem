@@ -45,9 +45,11 @@ add_executable(gfs_test
     tests/master_test.cpp
     tests/namespace_manager_test.cpp
     tests/chunkserver_test.cpp
+    tests/client_test.cpp
     src/master.cpp
     src/namespace_manager.cpp
     src/chunkserver.cpp
+    src/client.cpp
     ${PROTO_SRC}
     ${GRPC_SRC}
 )
@@ -75,6 +77,7 @@ add_executable(gfs_main
     src/master.cpp
     src/namespace_manager.cpp
     src/chunkserver.cpp
+    src/client.cpp
     ${PROTO_SRC}
     ${GRPC_SRC}
 )

@@ -7,6 +7,7 @@
 
 #include "master.h"
 #include "chunkserver.h"
+#include "client.h"
 
 // 啟動 Master 節點的函式
 void RunMaster()
@@ -24,6 +25,14 @@ void RunMaster()
 
     // 讓 Server 持續運行
     server->Wait();
+}
+
+void RunClient()
+{ // localhost:50051
+    auto channel = grpc::CreateChannel("localhost:50051", grpc::InsecureChannelCredentials());
+    Client client(channel, "192.168.0.5:50051");
+
+    client.CreateFile("/a/b/c.txt");
 }
 
 // 啟動 ChunkServer 節點的函式
@@ -51,18 +60,22 @@ int main()
 
     // 2. 在背景執行緒啟動 3 台 ChunkServer
     std::vector<std::thread> cs_threads;
-    for (int i = 1; i <= 3; ++i)
+    for (int i = 1; i <= 2; ++i)
     {
         std::string fake_ip = "192.168.0." + std::to_string(100 + i) + ":50051";
         cs_threads.emplace_back(RunChunkServer, fake_ip);
     }
 
-    // 3. 阻塞主執行緒，讓背景服務持續運作 (按下 Ctrl+C 結束)
+    // 3. launch the client
+    std::thread client_thread(RunClient);
+
+    // 4. 阻塞主執行緒，讓背景服務持續運作 (按下 Ctrl+C 結束)
     master_thread.join();
     for (auto &t : cs_threads)
     {
         t.join();
     }
+    client_thread.join();
 
     return 0;
 }
