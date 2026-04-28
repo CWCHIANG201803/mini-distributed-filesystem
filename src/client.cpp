@@ -1,9 +1,10 @@
 #include "client.h"
 #include <thread>
+#include "logger.h"
 
 Client::Client(std::shared_ptr<grpc::Channel> channel, std::string clientAddress) : stub_(gfs::MasterService::NewStub(channel)), clientAddress_(clientAddress)
 {
-    std::cout << "[Client] Init the client " << clientAddress_ << std::endl;
+    LOG_INFO("[Client] Init the client " << clientAddress_);
 }
 
 bool Client::CreateFile(const std::string &fileName)
@@ -21,18 +22,18 @@ bool Client::CreateFile(const std::string &fileName)
         // 1. First check if "network/RPC communication" succeeded
         if (!status.ok())
         {
-            std::cout << "[Client] RPC network communication failed! Error code: "
-                      << status.error_code() << ", msg: " << status.error_message() << std::endl;
+            LOG_INFO("[Client] RPC network communication failed! Error code: "
+                     << status.error_code() << ", msg: " << status.error_message());
         }
         // 2. If communication succeeded, then check if Master's "business logic" provided enough resources
         else if (!rep.success() || rep.chunk_handle().empty() || rep.replica_locations_size() == 0)
         {
-            std::cout << "[Client] Master Reply：The chunk server is not enough, wait.." << std::endl;
+            LOG_INFO("[Client] Master Reply：The chunk server is not enough, wait..");
         }
         // 3. Communication succeeded, and Master successfully allocated machines
         else
         {
-            std::cout << "[Client] The file has been created successfully, the chunk handle is " << rep.chunk_handle() << std::endl;
+            LOG_INFO("[Client] The file has been created successfully, the chunk handle is " << rep.chunk_handle());
             // ... (print IP and other success logic) ...
             return true;
         }

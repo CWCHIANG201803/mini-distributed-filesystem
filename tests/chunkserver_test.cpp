@@ -2,6 +2,7 @@
 #include <gmock/gmock.h>
 #include <grpcpp/grpcpp.h>
 #include "chunkserver.h"
+#include "../src/logger.h"
 
 using ::testing::_; // wildcard
 using ::testing::Return;
@@ -34,6 +35,7 @@ protected:
 
     void SetUp() override
     {
+        Logger::enable_info = false;
         // Building a fake master server.
         grpc::ServerBuilder builder;
         builder.AddListeningPort(fake_server_address_, grpc::InsecureServerCredentials());

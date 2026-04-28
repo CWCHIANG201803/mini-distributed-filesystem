@@ -1,6 +1,7 @@
 #include <iostream>
 #include "chunkserver.h"
 #include <grpcpp/grpcpp.h>
+#include "logger.h"
 
 int main()
 {
@@ -9,6 +10,6 @@ int main()
 
     chunkServer.Start();
 
-    std::cout << "chunk server main" << std::endl;
+    LOG_INFO("chunk server main");
     return 0;
 }

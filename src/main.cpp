@@ -8,6 +8,7 @@
 #include "master.h"
 #include "chunkserver.h"
 #include "client.h"
+#include "logger.h"
 
 // 啟動 Master 節點的函式
 void RunMaster()
@@ -21,7 +22,7 @@ void RunMaster()
     builder.RegisterService(&master_service);
 
     std::unique_ptr<grpc::Server> server(builder.BuildAndStart());
-    std::cout << "🚀 [System] Master Server listening on " << server_address << std::endl;
+    LOG_INFO("🚀 [System] Master Server listening on " << server_address);
 
     // 讓 Server 持續運行
     server->Wait();
@@ -53,7 +54,7 @@ void RunChunkServer(const std::string &my_address)
 
 int main()
 {
-    std::cout << "=== Starting GFS Lite Cluster ===" << std::endl;
+    LOG_INFO("=== Starting GFS Lite Cluster ===");
 
     // 1. 在背景執行緒啟動 Master
     std::thread master_thread(RunMaster);

@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <grpcpp/grpcpp.h>
 #include "master.h"
+#include "../src/logger.h"
 
 // Test Fixture class for MasterService
 class MasterServiceTest : public ::testing::Test
@@ -16,6 +17,7 @@ protected:
     // SetUp() runs automatically before each TEST_F
     void SetUp() override
     {
+        Logger::enable_info = false;
         // Set default request parameters
         request_.set_filename("/client/data.txt");
     }

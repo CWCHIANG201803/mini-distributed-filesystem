@@ -2,6 +2,7 @@
 #include <gmock/gmock.h>
 #include <grpcpp/grpcpp.h>
 #include "client.h"
+#include "../src/logger.h"
 
 using ::testing::_; // wildcard
 using ::testing::Return;
@@ -24,17 +25,18 @@ protected:
 
     void SetUp() override
     {
+        Logger::enable_info = false;
         grpc::ServerBuilder builder;
-        int bound_port = 0; // 用來接收 OS 分配的隨機 Port
+        int bound_port = 0; // used to receive OS-assigned random Port
 
-        // 1. 指定 Port 為 0，讓作業系統隨機分配一個沒人用的 Port
+        // 1. Specify Port as 0, let the OS randomly assign an unused Port
         builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &bound_port);
         builder.RegisterService(&mock_master_);
         server_ = builder.BuildAndStart();
 
-        // 2. 組裝出專屬的動態位址，讓 Client 連接過去 (例如 127.0.0.1:48212)
+        // 2. Assemble a dedicated dynamic address for Client to connect to (e.g., 127.0.0.1:48212)
         std::string actual_address = "127.0.0.1:" + std::to_string(bound_port);
-        std::cout << "[Test Debug] Fake Server has launched at " << actual_address << std::endl;
+        LOG_INFO("[Test Debug] Fake Server has launched at " << actual_address);
 
         auto channel = grpc::CreateChannel(actual_address, grpc::InsecureChannelCredentials());
         client_ = std::make_unique<Client>(channel, "192.168.1.100:50051");
@@ -60,7 +62,7 @@ TEST_F(ClientTest, CreateFileSuccessfullyOnce)
             response->add_replica_locations("192.168.0.102:50051");
             response->add_replica_locations("192.168.0.103:50051");
             
-            // 補上這一行！讓 rep.success() 變成 true
+            // Add this line! make rep.success() become true
             response->set_success(true); 
             
             return ::grpc::Status::OK; });
@@ -103,10 +105,10 @@ TEST_F(ClientTest, CreateFileFailTwiceSuccessLast)
 TEST_F(ClientTest, UnableCreateFile)
 {
     EXPECT_CALL(mock_master_, CreateFile(_, _, _))
-        .Times(6) // 預期 Client 總共會來敲 3 次門
+        .Times(6) // expect Client to come knocking 3 times in total
         .WillRepeatedly([](::grpc::ServerContext *context, const ::gfs::CreateFileRequest *request, ::gfs::CreateFileReply *response)
                         {
-        // 第 1 次敲門：模擬 Master 說機器不夠 (不塞 handle 跟 ip，直接回傳 OK)
+        // 1st knock: simulate Master saying machines are not enough (don't fill handle and IP, just return OK)
         response->set_success(false);
         return ::grpc::Status::OK; });
 

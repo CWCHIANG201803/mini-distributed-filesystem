@@ -1,9 +1,10 @@
 #include "master.h"
 #include <thread>
+#include "logger.h"
 
 Master::Master() : sweeper_thread_(&Master::SweeperLoop, this)
 {
-    // std::cout << "init the master" << std::endl;
+    // LOG_INFO("init the master" );
     root_ = std::make_unique<MetadataNode>();
     root_->type = NodeType::DIRECTORY;
 }
@@ -55,7 +56,7 @@ void Master::SweeperLoop()
 {
 
     std::unique_lock<std::shared_mutex> lock(mtx_);
-    std::cout << "[Master] Get chunk server :" << request->chunkserver_id() << std::endl;
+    LOG_INFO("[Master] Get chunk server :" << request->chunkserver_id());
 
     auto it = chunkServerInfo_.find(request->chunkserver_id());
     if (it == chunkServerInfo_.end() || it->second.state != ServerState::DEAD)
@@ -91,7 +92,7 @@ void Master::SweeperLoop()
     // confirm if the alive server is enough
     if (aliveServers.size() < 3)
     {
-        std::cout << "[Master] Warning: The available ChunkServer is not enough (" << aliveServers.size() << "/3)" << std::endl;
+        LOG_INFO("[Master] Warning: The available ChunkServer is not enough (" << aliveServers.size() << "/3)");
         response->set_success(false);
         return ::grpc::Status::OK;
     }
@@ -110,6 +111,6 @@ void Master::SweeperLoop()
     {
         response->add_replica_locations(aliveServers[idx]);
     }
-    std::cout << "[Master] The flie " << fileName << " has been successfully created, allocated Chunk: " << handleStr << std::endl;
+    LOG_INFO("[Master] The flie " << fileName << " has been successfully created, allocated Chunk: " << handleStr);
     return ::grpc::Status::OK;
 }
