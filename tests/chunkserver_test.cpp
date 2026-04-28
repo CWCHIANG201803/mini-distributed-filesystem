@@ -1,8 +1,11 @@
+#include <filesystem>
+#include <fstream>
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
 #include <grpcpp/grpcpp.h>
 #include "chunkserver.h"
-#include "../src/logger.h"
+#include "logger.h"
+#include "file_system.h"
 
 using ::testing::_; // wildcard
 using ::testing::Return;
@@ -45,7 +48,7 @@ protected:
         // Create a Channel pointing to this fake Server and inject it to ChunkServer
         // Though it is called chunk "server" literally, in fact it acts as a client.
         auto channel = grpc::CreateChannel(fake_server_address_, grpc::InsecureChannelCredentials());
-        chunk_server_ = std::make_unique<ChunkServer>(channel, "192.168.1.100:50051");
+        chunk_server_ = std::make_unique<ChunkServer>(channel, "192.168.1.100:50051", nullptr);
     }
 
     void TearDown() override
@@ -77,4 +80,52 @@ TEST_F(ChunkServerTest, SendHeartbeatSuccessfully)
 
     // [Assert: verify result]
     EXPECT_TRUE(result); // should receive true
+}
+
+// 1. 製造假硬碟 (MockFileSystem)
+class MockFileSystem : public IFileSystem
+{
+public:
+    MOCK_METHOD(bool, WriteFile, (const std::string &path, int offset, const std::string &data), (override));
+};
+
+// 2. 測試治具
+class ChunkServerWriteTest : public ::testing::Test
+{
+protected:
+    std::shared_ptr<MockFileSystem> mock_fs_;
+    std::unique_ptr<ChunkServer> chunk_server_;
+
+    void SetUp() override
+    {
+        mock_fs_ = std::make_shared<MockFileSystem>();
+        // 1. 製造一個合法但不會實際對外溝通的 Dummy Channel
+        auto dummy_channel = grpc::CreateChannel("localhost:0", grpc::InsecureChannelCredentials());
+        // 把假硬碟注入給 ChunkServer！完全不碰真實硬碟！
+        chunk_server_ = std::make_unique<ChunkServer>(dummy_channel, "192.168.1.100:50051", mock_fs_);
+    }
+};
+
+// 3. 王牌測試案例
+TEST_F(ChunkServerWriteTest, WriteNewChunkSuccessfully)
+{
+    // [Arrange] 嚴格規範假硬碟會收到什麼參數
+    EXPECT_CALL(*mock_fs_, WriteFile("/tmp/gfs_chunks/chunk-1001", 0, "Hello GFS!"))
+        .Times(1)
+        .WillOnce(testing::Return(true)); // 假裝寫入成功
+
+    ::grpc::ServerContext context;
+    gfs::WriteChunkRequest req;
+    req.set_chunk_handle("chunk-1001");
+    req.set_offset(0);
+    req.set_data("Hello GFS!");
+    gfs::WriteChunkReply rep;
+
+    // [Act] 呼叫 ChunkServer
+    ::grpc::Status status = chunk_server_->WriteChunk(&context, &req, &rep);
+
+    // [Assert] 驗證回傳值
+    EXPECT_TRUE(status.ok());
+    EXPECT_TRUE(rep.success());
+    EXPECT_EQ(rep.bytes_written(), 10);
 }

@@ -1,8 +1,9 @@
 #include "chunkserver.h"
-#include <thread>
 #include "logger.h"
+#include <thread>
+#include <filesystem>
 
-ChunkServer::ChunkServer(std::shared_ptr<grpc::Channel> channel, std::string serverAddress) : stub_(gfs::MasterService::NewStub(channel)), serverAddress_(serverAddress)
+ChunkServer::ChunkServer(std::shared_ptr<grpc::Channel> channel, const std::string &serverAddress, std::shared_ptr<IFileSystem> fs) : stub_(gfs::MasterService::NewStub(channel)), serverAddress_(serverAddress), fs_(fs)
 {
     LOG_INFO("[ChunkServer] Init the chunk server " << serverAddress_);
 }
@@ -31,4 +32,21 @@ void ChunkServer::Start()
         SendHeartbeatOnce();
         std::this_thread::sleep_for(std::chrono::seconds(5));
     }
+}
+
+::grpc::Status ChunkServer::WriteChunk(::grpc::ServerContext *context, const ::gfs::WriteChunkRequest *request, ::gfs::WriteChunkReply *response)
+{
+
+    // 組合出檔案路徑
+    std::string filepath = "/tmp/gfs_chunks/" + request->chunk_handle();
+
+    // 呼叫介面，不用管底層怎麼實作！
+    bool success = fs_->WriteFile(filepath, request->offset(), request->data());
+
+    response->set_success(success);
+    if (success)
+    {
+        response->set_bytes_written(request->data().size());
+    }
+    return ::grpc::Status::OK;
 }

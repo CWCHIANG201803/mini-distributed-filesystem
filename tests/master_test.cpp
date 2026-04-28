@@ -1,7 +1,7 @@
 #include <gtest/gtest.h>
 #include <grpcpp/grpcpp.h>
 #include "master.h"
-#include "../src/logger.h"
+#include "logger.h"
 
 // Test Fixture class for MasterService
 class MasterServiceTest : public ::testing::Test

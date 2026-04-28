@@ -9,6 +9,8 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 find_package(gRPC CONFIG REQUIRED)
 find_package(Protobuf CONFIG REQUIRED)
 
+
+
 # 2. 定義 proto 檔案路徑與生成的 C++ 檔案路徑
 set(PROTO_FILE "${CMAKE_CURRENT_SOURCE_DIR}/gfs.proto")
 set(PROTO_SRC "${CMAKE_CURRENT_BINARY_DIR}/gfs.pb.cc")
@@ -28,7 +30,7 @@ add_custom_command(
     DEPENDS "${PROTO_FILE}"
 )
 
-add_executable(chunkserver src/chunkserver_main.cpp src/chunkserver.cpp ${PROTO_SRC} ${GRPC_SRC})
+add_executable(chunkserver src/chunkserver_main.cpp src/chunkserver.cpp src/local_file_system.cpp ${PROTO_SRC} ${GRPC_SRC})
 target_link_libraries(chunkserver PRIVATE gRPC::grpc++ protobuf::libprotobuf)
 target_include_directories(chunkserver PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
@@ -36,6 +38,7 @@ add_executable(master src/master_main.cpp src/master.cpp src/namespace_manager.c
 target_link_libraries(master PRIVATE gRPC::grpc++ protobuf::libprotobuf)
 target_include_directories(master PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
+include(CTest)
 enable_testing()
 
 # find gtest package
@@ -62,9 +65,10 @@ target_link_libraries(gfs_test
     gRPC::grpc++
     protobuf::libprotobuf
 )
-
-
 target_include_directories(gfs_test PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
+target_include_directories(gfs_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+include(GoogleTest)
+gtest_discover_tests(gfs_test)
 
 # 5. 註冊測試給 CTest (CMake 內建的測試跑者)
 add_test(NAME GfsLiteTests COMMAND gfs_test)
@@ -78,6 +82,7 @@ add_executable(gfs_main
     src/namespace_manager.cpp
     src/chunkserver.cpp
     src/client.cpp
+    src/local_file_system.cpp
     ${PROTO_SRC}
     ${GRPC_SRC}
 )

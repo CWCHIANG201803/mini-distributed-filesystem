@@ -2,7 +2,7 @@
 #include <gmock/gmock.h>
 #include <grpcpp/grpcpp.h>
 #include "client.h"
-#include "../src/logger.h"
+#include "logger.h"
 
 using ::testing::_; // wildcard
 using ::testing::Return;

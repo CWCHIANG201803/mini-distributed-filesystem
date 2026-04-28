@@ -9,6 +9,7 @@
 #include "chunkserver.h"
 #include "client.h"
 #include "logger.h"
+#include "local_file_system.h"
 
 // 啟動 Master 節點的函式
 void RunMaster()
@@ -46,7 +47,7 @@ void RunChunkServer(const std::string &my_address)
     auto channel = grpc::CreateChannel("localhost:50051", grpc::InsecureChannelCredentials());
 
     // 實例化 ChunkServer 並傳入自己的假 IP 作為 ID
-    ChunkServer chunk_server(channel, my_address);
+    ChunkServer chunk_server(channel, my_address, nullptr);
 
     // 啟動心跳迴圈
     chunk_server.Start();
