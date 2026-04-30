@@ -6,34 +6,33 @@
 #include "master.h"
 
 int main(int argc, char* argv[]) {
-  std::string addr = argv[1];
-  // a mechanism to confirm addr format is correct
-  /*
-  if (addr format is not correct){
-       return 1;
-  }
-  */
-  // 1. Define the IP and Port to listen on (0.0.0.0 means listen on all network
-  // cards)
-  std::string server_address(addr);
+  // 1. 給定一個安全的預設值 (符合 Docker 環境)
+  std::string server_address = "0.0.0.0:50051";
 
-  // 2. Instantiate our Master service
+  // 2. 如果使用者有帶參數，才去覆寫它 (加上防呆檢查)
+  if (argc == 2) {
+    server_address = argv[1];
+  } else if (argc > 2) {
+    LOG_ERROR("Usage: ./build/master [listen_address]");
+    LOG_ERROR("Example: ./build/master 0.0.0.0:50051");
+    return -1;
+  }
+
+  // 3. Instantiate our Master service
   Master master_service;
 
-  // 3. Use grpc::ServerBuilder to set up the service
+  // 4. Use grpc::ServerBuilder to set up the service
   grpc::ServerBuilder builder;
 
-  // Open listening port (use Insecure credentials for test environment)
-  builder.AddListeningPort("0.0.0.0:50051", grpc::InsecureServerCredentials());
-
-  // Register our Master into it
+  // ⚠️ 關鍵修正：把原本寫死的字串，換成變數 server_address
+  builder.AddListeningPort(server_address, grpc::InsecureServerCredentials());
   builder.RegisterService(&master_service);
 
-  // 4. Actually start the Server
+  // 5. Actually start the Server
   std::unique_ptr<grpc::Server> server(builder.BuildAndStart());
-  LOG_INFO("Master server listening on " << server_address);
+  LOG_INFO(" Master server listening on " << server_address);
 
-  // 5. Keep the main thread waiting here until Server is manually shut down
+  // 6. Keep the main thread waiting here
   server->Wait();
 
   return 0;

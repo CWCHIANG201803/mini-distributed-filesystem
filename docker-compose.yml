@@ -1,0 +1,41 @@
+services:
+  master:
+    # 修正點：使用與 DevContainer 完全相同的 Ubuntu Image
+    image: mcr.microsoft.com/devcontainers/cpp:1-ubuntu-22.04
+    volumes:
+      - .:/workspaces/gfs-lite
+    working_dir: /workspaces/gfs-lite
+    # 你的執行檔名稱是對的！
+    command: ./build/master
+    ports:
+      - "50051:50051"
+
+  chunkserver1:
+    image: mcr.microsoft.com/devcontainers/cpp:1-ubuntu-22.04
+    volumes:
+      - .:/workspaces/gfs-lite
+      - ./gfs_data/cs1:/tmp/gfs_chunks
+    working_dir: /workspaces/gfs-lite
+    command: ./build/chunkserver master:50051 chunkserver1:50051
+    depends_on:
+      - master
+
+  chunkserver2:
+    image: mcr.microsoft.com/devcontainers/cpp:1-ubuntu-22.04
+    volumes:
+      - .:/workspaces/gfs-lite
+      - ./gfs_data/cs2:/tmp/gfs_chunks
+    working_dir: /workspaces/gfs-lite
+    command: ./build/chunkserver master:50051 chunkserver2:50051
+    depends_on:
+      - master
+
+  chunkserver3:
+    image: mcr.microsoft.com/devcontainers/cpp:1-ubuntu-22.04
+    volumes:
+      - .:/workspaces/gfs-lite
+      - ./gfs_data/cs3:/tmp/gfs_chunks
+    working_dir: /workspaces/gfs-lite
+    command: ./build/chunkserver master:50051 chunkserver3:50051
+    depends_on:
+      - master
