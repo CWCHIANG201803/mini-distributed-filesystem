@@ -1,116 +1,115 @@
 #include "master.h"
+
 #include <thread>
+
 #include "logger.h"
 
-Master::Master() : sweeper_thread_(&Master::SweeperLoop, this)
-{
-    // LOG_INFO("init the master" );
-    root_ = std::make_unique<MetadataNode>();
-    root_->type = NodeType::DIRECTORY;
+Master::Master() : sweeper_thread_(&Master::SweeperLoop, this) {
+  // LOG_INFO("init the master" );
+  root_ = std::make_unique<MetadataNode>();
+  root_->type = NodeType::DIRECTORY;
 }
 
-Master::~Master()
-{
-    is_running_ = false;
-    if (sweeper_thread_.joinable())
-    {
-        sweeper_thread_.join();
-    }
+Master::~Master() {
+  is_running_ = false;
+  if (sweeper_thread_.joinable()) {
+    sweeper_thread_.join();
+  }
 }
 
-void Master::SweeperLoop()
-{
-    while (is_running_)
+void Master::SweeperLoop() {
+  while (is_running_) {
+    std::this_thread::sleep_for(std::chrono::seconds(2));
     {
-        std::this_thread::sleep_for(std::chrono::seconds(2));
-        {
-            std::unique_lock<std::shared_mutex> lock(mtx_);
+      std::unique_lock<std::shared_mutex> lock(mtx_);
 
-            for (auto it = chunkServerInfo_.begin(); it != chunkServerInfo_.end();)
-            {
-                auto &info = it->second;
-                auto duration = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - info.last_heartbeat).count();
+      for (auto it = chunk_server_info_.begin();
+           it != chunk_server_info_.end();) {
+        auto& info = it->second;
+        auto duration =
+            std::chrono::duration_cast<std::chrono::seconds>(
+                std::chrono::steady_clock::now() - info.last_heartbeat)
+                .count();
 
-                // update server state to STALE if heartbeat msg is not sent more than 10 secs
-                if (info.state == ServerState::ALIVE && duration >= 10)
-                {
-                    info.state = ServerState::STALE;
-                }
-
-                // remove server from the list if heartbeat msg is either not sent more than 600 secs or flagged as dead
-                if ((info.state == ServerState::STALE && duration > 600) || info.state == ServerState::DEAD)
-                {
-                    // delete the dead server and move to the next legal target
-                    it = chunkServerInfo_.erase(it);
-                }
-                else
-                {
-                    it++;
-                }
-            }
+        // Update server state to STALE if heartbeat not received for 10+ secs.
+        if (info.state == ServerState::ALIVE && duration >= 10) {
+          info.state = ServerState::STALE;
         }
+
+        // Remove server if heartbeat not received for 600+ secs or marked DEAD.
+        if ((info.state == ServerState::STALE && duration > 600) ||
+            info.state == ServerState::DEAD) {
+          // Delete dead server and move to next.
+          it = chunk_server_info_.erase(it);
+        } else {
+          it++;
+        }
+      }
     }
+  }
 }
 
-::grpc::Status Master::SendHeartbeat(::grpc::ServerContext *context, const ::gfs::HeartbeatRequest *request, ::gfs::HeartbeatReply *response)
-{
+::grpc::Status Master::SendHeartbeat(::grpc::ServerContext* context,
+                                     const ::gfs::HeartbeatRequest* request,
+                                     ::gfs::HeartbeatReply* response) {
+  std::unique_lock<std::shared_mutex> lock(mtx_);
+  LOG_INFO("[Master] Received heartbeat from: " << request->chunkserver_id());
 
+  auto it = chunk_server_info_.find(request->chunkserver_id());
+  if (it == chunk_server_info_.end() || it->second.state != ServerState::DEAD) {
+    chunk_server_info_[request->chunkserver_id()] =
+        ChunkServerInfo{ServerState::ALIVE, std::chrono::steady_clock::now()};
+  }
+
+  response->set_success(true);
+  return ::grpc::Status::OK;
+}
+
+::grpc::Status Master::CreateFile(grpc::ServerContext* context,
+                                  const gfs::CreateFileRequest* request,
+                                  gfs::CreateFileReply* response) {
+  std::string file_name = request->filename();
+  MetadataNode* new_node =
+      namespace_manager_.CreateNode(file_name, NodeType::FILE);
+  if (!new_node) {
+    response->set_success(false);
+    return ::grpc::Status::OK;
+  }
+
+  // Pick out alive servers.
+  std::vector<std::string> alive_servers;
+  {
     std::unique_lock<std::shared_mutex> lock(mtx_);
-    LOG_INFO("[Master] Get chunk server :" << request->chunkserver_id());
-
-    auto it = chunkServerInfo_.find(request->chunkserver_id());
-    if (it == chunkServerInfo_.end() || it->second.state != ServerState::DEAD)
-    {
-        chunkServerInfo_[request->chunkserver_id()] = ChunkServerInfo{ServerState::ALIVE, std::chrono::steady_clock::now()};
+    for (auto& [id, server_info] : chunk_server_info_) {
+      if (server_info.state == ServerState::ALIVE) {
+        alive_servers.push_back(id);
+      }
     }
+  }
 
-    response->set_success(true);
+  // Verify that enough alive servers are available.
+  if (alive_servers.size() < 3) {
+    LOG_INFO("[Master] Warning: The available ChunkServer is not enough ("
+             << alive_servers.size() << "/3)");
+    response->set_success(false);
     return ::grpc::Status::OK;
-}
+  }
 
-::grpc::Status Master::CreateFile(grpc::ServerContext *context, const gfs::CreateFileRequest *request, gfs::CreateFileReply *response)
-{
-    std::string fileName = request->filename();
-    MetadataNode *newNode = namespace_manager_.CreateNode(fileName, NodeType::FILE);
-    if (!newNode)
-    {
-        response->set_success(false);
-        return ::grpc::Status::OK;
-    }
+  // Generate globally unique chunk ID.
+  uint64_t handle = next_chunk_handle_.fetch_add(1);
+  std::string handle_str = "ch-" + std::to_string(handle);
 
-    // Pick out servers alive
-    std::vector<std::string> aliveServers;
-    {
-        std::unique_lock<std::shared_mutex> lock(mtx_);
-        for (auto &[id, serverInfo] : chunkServerInfo_)
-        {
-            if (serverInfo.state == ServerState::ALIVE)
-                aliveServers.push_back(id);
-        }
-    }
+  new_node->chunk_handles.push_back(handle_str);
 
-    // confirm if the alive server is enough
-    if (aliveServers.size() < 3)
-    {
-        LOG_INFO("[Master] Warning: The available ChunkServer is not enough (" << aliveServers.size() << "/3)");
-        response->set_success(false);
-        return ::grpc::Status::OK;
-    }
+  // Setup response.
+  response->set_success(true);
+  response->set_chunk_handle(handle_str);
 
-    // generate the globally unique id for the chunk.
-    uint64_t handle = nextChunkHandle_.fetch_add(1);
-    std::string handleStr = "ch-" + std::to_string(handle);
-
-    newNode->chunk_handles.push_back(handleStr);
-
-    // setup response
-    response->set_success(true);
-    response->set_chunk_handle(handleStr);
-
-    for (int idx = 0; idx < aliveServers.size(); ++idx)
-    {
-        response->add_replica_locations(aliveServers[idx]);
-    }
-    LOG_INFO("[Master] The flie " << fileName << " has been successfully created, allocated Chunk: " << handleStr);
-    return ::grpc::Status::OK;
+  for (int idx = 0; idx < alive_servers.size(); ++idx) {
+    response->add_replica_locations(alive_servers[idx]);
+  }
+  LOG_INFO("[Master] File "
+           << file_name
+           << " successfully created, allocated chunk: " << handle_str);
+  return ::grpc::Status::OK;
 }
