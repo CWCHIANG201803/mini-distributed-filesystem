@@ -38,6 +38,11 @@ add_executable(master src/master_main.cpp src/master.cpp src/namespace_manager.c
 target_link_libraries(master PRIVATE gRPC::grpc++ protobuf::libprotobuf)
 target_include_directories(master PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
+
+add_executable(client src/client_main.cpp src/client.cpp ${PROTO_SRC} ${GRPC_SRC})
+target_link_libraries(client PRIVATE gRPC::grpc++ protobuf::libprotobuf)
+target_include_directories(client PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+
 include(CTest)
 enable_testing()
 
