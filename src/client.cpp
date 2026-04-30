@@ -2,48 +2,53 @@
 #include <thread>
 #include "logger.h"
 
-Client::Client(std::shared_ptr<grpc::Channel> channel, std::string clientAddress) : stub_(gfs::MasterService::NewStub(channel)), clientAddress_(clientAddress)
+Client::Client(std::shared_ptr<grpc::Channel> channel,
+               const std::string &client_address)
+    : stub_(gfs::MasterService::NewStub(channel)),
+      client_address_(client_address)
 {
-    LOG_INFO("[Client] Init the client " << clientAddress_);
+    LOG_INFO("[Client] Init the client " << client_address_);
 }
 
-bool Client::CreateFile(const std::string &fileName)
+bool Client::CreateFile(const std::string &file_name)
 {
     int retries = 5;
     while (retries >= 0)
     {
         ::grpc::ClientContext context;
         gfs::CreateFileRequest req;
-        req.set_filename(fileName);
+        req.set_filename(file_name);
 
         gfs::CreateFileReply rep;
         ::grpc::Status status = stub_->CreateFile(&context, req, &rep);
 
-        // 1. First check if "network/RPC communication" succeeded
+        // 1. First check if "network/RPC communication" succeeded.
         if (!status.ok())
         {
             LOG_ERROR("[Client] RPC network communication failed! Error code: "
                       << status.error_code() << ", msg: " << status.error_message());
         }
-        // 2. If communication succeeded, then check if Master's "business logic" provided enough resources
-        else if (!rep.success() || rep.chunk_handle().empty() || rep.replica_locations_size() == 0)
+        // 2. If communication succeeded, then check if Master's "business logic"
+        //    provided enough resources.
+        else if (!rep.success() || rep.chunk_handle().empty() ||
+                 rep.replica_locations_size() == 0)
         {
-            LOG_INFO("[Client] Master Reply：The chunk server is not enough, wait..");
+            LOG_INFO("[Client] Master Reply: The chunk server is not enough, wait..");
         }
-        // 3. Communication succeeded, and Master successfully allocated machines
+        // 3. Communication succeeded, and Master successfully allocated machines.
         else
         {
-
             LOG_INFO("[Client] The file has been created successfully");
-            LOG_INFO("the chunk handle is " << rep.chunk_handle());
-            LOG_INFO("the replica ip list ");
-            std::vector<std::string> replicaLocations;
+            LOG_INFO("The chunk handle is " << rep.chunk_handle());
+            LOG_INFO("The replica IP list:");
+            std::vector<std::string> replica_locations;
             for (int idx = 0; idx < rep.replica_locations_size(); ++idx)
             {
                 LOG_INFO("idx = " << idx << " " << rep.replica_locations(idx));
-                replicaLocations.push_back(rep.replica_locations(idx));
+                replica_locations.push_back(rep.replica_locations(idx));
             }
-            chunkHandleReplicaMap_[fileName] = std::make_pair(rep.chunk_handle(), replicaLocations);
+            chunk_handle_replica_map_[file_name] =
+                std::make_pair(rep.chunk_handle(), replica_locations);
             return true;
         }
 
@@ -53,11 +58,13 @@ bool Client::CreateFile(const std::string &fileName)
     return false;
 }
 
-bool Client::WriteChunk(const std::string &chunk_handle, const std::string &chunkserver_ip, int offset, const std::string &data)
+bool Client::WriteChunk(const std::string &chunk_handle,
+                        const std::string &chunkserver_ip, int offset,
+                        const std::string &data)
 {
-
-    auto channel = grpc::CreateChannel(chunkserver_ip, grpc::InsecureChannelCredentials());
-    auto chunkStub = gfs::ChunkServerService::NewStub(channel);
+    auto channel =
+        grpc::CreateChannel(chunkserver_ip, grpc::InsecureChannelCredentials());
+    auto chunk_stub = gfs::ChunkServerService::NewStub(channel);
 
     ::grpc::ClientContext context;
     gfs::WriteChunkRequest req;
@@ -67,7 +74,7 @@ bool Client::WriteChunk(const std::string &chunk_handle, const std::string &chun
     req.set_offset(offset);
     req.set_data(data);
 
-    ::grpc::Status status = chunkStub->WriteChunk(&context, req, &rep);
+    ::grpc::Status status = chunk_stub->WriteChunk(&context, req, &rep);
 
     if (!status.ok())
     {
@@ -82,6 +89,7 @@ bool Client::WriteChunk(const std::string &chunk_handle, const std::string &chun
         return false;
     }
 
-    LOG_INFO("Writting chunk is successful. The written byte is " << rep.bytes_written());
+    LOG_INFO("Writing chunk is successful. The written bytes: "
+             << rep.bytes_written());
     return true;
 }

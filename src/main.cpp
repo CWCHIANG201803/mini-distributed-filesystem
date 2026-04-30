@@ -58,16 +58,16 @@ void RunClient()
     auto channel = grpc::CreateChannel("127.0.0.1:50051", grpc::InsecureChannelCredentials());
     Client client(channel, "Client-VIP");
 
-    std::string fileName = "/a/b/c.txt";
+    std::string file_name = "/a/b/c.txt";
     LOG_INFO(">>> Client 開始建立檔案...");
-    if (client.CreateFile(fileName))
+    if (client.CreateFile(file_name))
     {
-        std::string chunkHandle = client.getChunkHandle(fileName);
-        std::vector<std::string> replicaLocations = client.getReplicas(fileName);
+        std::string chunk_handle = client.GetChunkHandle(file_name);
+        std::vector<std::string> replica_locations = client.GetReplicas(file_name);
 
         std::string data = "Hello, GFS In-Process World!";
-        LOG_INFO(">>> Client 開始寫入資料到: " << replicaLocations[0]);
-        client.WriteChunk(chunkHandle, replicaLocations[0], 0, data);
+        LOG_INFO(">>> Client 開始寫入資料到: " << replica_locations[0]);
+        client.WriteChunk(chunk_handle, replica_locations[0], 0, data);
     }
 }
 
