@@ -30,7 +30,7 @@ add_custom_command(
     DEPENDS "${PROTO_FILE}"
 )
 
-add_executable(chunkserver src/chunkserver_main.cpp src/chunkserver.cpp src/local_file_system.cpp ${PROTO_SRC} ${GRPC_SRC})
+add_executable(chunkserver src/chunk_server_main.cpp src/chunk_server.cpp src/local_file_system.cpp ${PROTO_SRC} ${GRPC_SRC})
 target_link_libraries(chunkserver PRIVATE gRPC::grpc++ protobuf::libprotobuf)
 target_include_directories(chunkserver PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
@@ -56,7 +56,7 @@ add_executable(gfs_test
     tests/client_test.cpp
     src/master.cpp
     src/namespace_manager.cpp
-    src/chunkserver.cpp
+    src/chunk_server.cpp
     src/client.cpp
     ${PROTO_SRC}
     ${GRPC_SRC}
@@ -85,7 +85,7 @@ add_executable(gfs_main
     src/main.cpp
     src/master.cpp
     src/namespace_manager.cpp
-    src/chunkserver.cpp
+    src/chunk_server.cpp
     src/client.cpp
     src/local_file_system.cpp
     ${PROTO_SRC}

@@ -6,7 +6,7 @@
 #include <grpcpp/grpcpp.h>
 
 #include "master.h"
-#include "chunkserver.h"
+#include "chunk_server.h"
 #include "client.h"
 #include "logger.h"
 #include "local_file_system.h"
