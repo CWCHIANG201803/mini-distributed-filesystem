@@ -1,0 +1,15 @@
+# 忽略本機的編譯資料夾
+build/
+out/
+bin/
+
+# 忽略本機的資料儲存區 (ChunkServer 的資料)
+gfs_data/
+
+# 忽略 Git 紀錄與開發工具設定
+.git/
+.devcontainer/
+.vscode/
+
+# 忽略 vcpkg 的本機快取 (如果在專案目錄下有的話)
+vcpkg_installed/
