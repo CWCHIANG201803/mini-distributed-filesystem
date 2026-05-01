@@ -28,7 +28,7 @@ RUN cmake -B build -G Ninja \
     -DCMAKE_BUILD_TYPE=Release
 
 # 5. 正式編譯 master 與 chunkserver
-RUN cmake --build build --target master chunkserver
+RUN cmake --build build --target master chunkserver client
 
 # ==========================================
 # Stage 2: 生產機 (Runner) 保持不變
@@ -39,5 +39,6 @@ WORKDIR /app
 
 COPY --from=builder /app/build/master /app/master
 COPY --from=builder /app/build/chunkserver /app/chunkserver
+COPY --from=builder /app/build/client /app/client
 
-RUN chmod +x /app/master /app/chunkserver
+RUN chmod +x /app/master /app/chunkserver /app/client

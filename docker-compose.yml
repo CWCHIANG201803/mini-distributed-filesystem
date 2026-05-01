@@ -28,3 +28,11 @@ services:
       - ./gfs_data/cs3:/tmp/gfs_chunks
     depends_on:
       - master
+
+  client:
+    build: .
+    # client is built but let it sleep
+    # so that we can connect on demand
+    command: [ "tail", "-f", "/dev/null" ]
+    depends_on:
+      - master
