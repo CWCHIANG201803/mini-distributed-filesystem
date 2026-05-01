@@ -1,3 +1,4 @@
+name: mini-distributed-filesystem
 services:
   master:
     build: . # 告訴 Docker 讀取當前目錄的 Dockerfile 來打包 Image
