@@ -30,6 +30,10 @@ class Master : public gfs::MasterService::Service {
   ::grpc::Status CreateFile(grpc::ServerContext* context,
                             const gfs::CreateFileRequest* request,
                             gfs::CreateFileReply* response) override;
+  ::grpc::Status GetChunkLocation(
+      ::grpc::ServerContext* context,
+      const ::gfs::GetChunkLocationRequest* request,
+      ::gfs::GetChunkLocationReply* response) override;
 
  private:
   std::unordered_map<std::string, ChunkServerInfo> chunk_server_info_;

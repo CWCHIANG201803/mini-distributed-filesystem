@@ -113,3 +113,10 @@ void Master::SweeperLoop() {
            << " successfully created, allocated chunk: " << handle_str);
   return ::grpc::Status::OK;
 }
+
+::grpc::Status Master::GetChunkLocation(
+    ::grpc::ServerContext* context,
+    const ::gfs::GetChunkLocationRequest* request,
+    ::gfs::GetChunkLocationReply* response) {
+  return ::grpc::Status::OK;
+}

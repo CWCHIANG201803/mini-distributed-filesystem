@@ -19,6 +19,10 @@ class ChunkServer : public gfs::ChunkServerService::Service {
                             const ::gfs::WriteChunkRequest* request,
                             ::gfs::WriteChunkReply* response) override;
 
+  ::grpc::Status ReadChunk(::grpc::ServerContext* context,
+                           const ::gfs::ReadChunkRequest* request,
+                           ::gfs::ReadChunkReply* response) override;
+
  private:
   std::unique_ptr<gfs::MasterService::Stub> stub_;
   std::atomic<bool> is_running_{true};

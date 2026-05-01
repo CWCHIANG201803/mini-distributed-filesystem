@@ -85,3 +85,15 @@ bool Client::WriteChunk(const std::string& chunk_handle,
            << rep.bytes_written());
   return true;
 }
+
+bool Client::GetChunkLocationFromMaster(
+    const std::string& filename, int32_t chunk_index,
+    std::string& out_chunk_handle, std::vector<std::string>& out_replica_ips) {
+  return false;
+}
+
+bool Client::FetchDataFromChunkServer(const std::string& ip,
+                                      const std::string& handle,
+                                      std::string& out_data) {
+  return false;
+}

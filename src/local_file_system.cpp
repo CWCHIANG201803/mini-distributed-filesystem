@@ -87,3 +87,8 @@ bool LocalFileSystem::WriteFile(const std::string& path, int offset,
                                  << dest.filename() << " at offset " << offset);
   return true;
 }
+
+bool LocalFileSystem::ReadChunkData(const std::string& chunk_handle, int offset,
+                                    int length, std::string& out_data) {
+  return true;
+}

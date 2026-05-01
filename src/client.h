@@ -29,6 +29,15 @@ class Client {
     return chunk_handle_replica_map_.at(file_name).second;
   }
 
+  bool GetChunkLocationFromMaster(const std::string& filename,
+                                  int32_t chunk_index,
+                                  std::string& out_chunk_handle,
+                                  std::vector<std::string>& out_replica_ips);
+
+  bool FetchDataFromChunkServer(const std::string& ip,
+                                const std::string& handle,
+                                std::string& out_data);
+
  private:
   std::unique_ptr<gfs::MasterService::Stub> stub_;
   std::string client_address_;

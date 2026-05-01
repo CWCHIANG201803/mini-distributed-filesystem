@@ -9,8 +9,10 @@
 #include "file_system.h"
 #include "logger.h"
 
-using ::testing::_;  // wildcard
+using ::testing::_;
+using ::testing::DoAll;
 using ::testing::Return;
+using ::testing::SetArgReferee;
 
 // ===================================================================
 // 1. Create Mock Service
@@ -95,6 +97,10 @@ class MockFileSystem : public IFileSystem {
   MOCK_METHOD(bool, WriteFile,
               (const std::string& path, int offset, const std::string& data),
               (override));
+  MOCK_METHOD(bool, ReadChunkData,
+              (const std::string& chunk_handle, int offset, int length,
+               std::string& out_data),
+              (override));
 };
 
 // 2. 測試治具
@@ -136,4 +142,39 @@ TEST_F(ChunkServerWriteTest, WriteNewChunkSuccessfully) {
   EXPECT_TRUE(status.ok());
   EXPECT_TRUE(rep.success());
   EXPECT_EQ(rep.bytes_written(), 10);
+}
+
+class ChunkServerReadTest : public ::testing::Test {
+ protected:
+  std::shared_ptr<MockFileSystem> mock_fs_;
+  std::unique_ptr<ChunkServer> chunk_server_;
+  void SetUp() override {
+    mock_fs_ = std::make_shared<MockFileSystem>();
+    auto dummy_channel =
+        grpc::CreateChannel("localhost:0", grpc::InsecureChannelCredentials());
+    chunk_server_ = std::make_unique<ChunkServer>(
+        dummy_channel, "192.168.1.100:50051", mock_fs_);
+  }
+};
+
+TEST_F(ChunkServerWriteTest, ReadChunkSuccess) {
+  // Arrange
+  EXPECT_CALL(*mock_fs_, ReadChunkData("chunk-1001", 0, 100, _))
+      .WillOnce(DoAll(SetArgReferee<3>("FakeDataFromMock"), Return(true)));
+
+  gfs::ReadChunkRequest req;
+  req.set_chunk_handle("chunk-1001");
+  req.set_offset(0);
+  req.set_length(100);
+  gfs::ReadChunkReply reply;
+  grpc::ServerContext context;
+
+  // Act
+  auto status = chunk_server_->ReadChunk(&context, &req, &reply);
+
+  // Assert
+  // 3. Assert
+  EXPECT_TRUE(status.ok());
+  EXPECT_TRUE(reply.success());
+  EXPECT_EQ(reply.data(), "FakeDataFromMock");
 }

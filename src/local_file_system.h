@@ -13,6 +13,8 @@ class LocalFileSystem : public IFileSystem {
                  const std::string& data) override;
   bool CopyFile(const fs::path& src, const fs::path& dest);
   bool CreateNewFile(const fs::path& src, const fs::path& dest);
+  bool ReadChunkData(const std::string& chunk_handle, int offset, int length,
+                     std::string& out_data) override;
 };
 
 #endif  // GFS_LITE_LOCAL_FILE_SYSTEM_H_

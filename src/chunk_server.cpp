@@ -52,3 +52,9 @@ void ChunkServer::Start() {
   }
   return ::grpc::Status::OK;
 }
+
+::grpc::Status ChunkServer::ReadChunk(::grpc::ServerContext* context,
+                                      const ::gfs::ReadChunkRequest* request,
+                                      ::gfs::ReadChunkReply* response) {
+  return ::grpc::Status::OK;
+}
