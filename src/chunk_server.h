@@ -8,9 +8,36 @@
 #include "file_system.h"
 #include "gfs.grpc.pb.h"
 
+// 建立一個專屬於 ChunkServer 與 Master 溝通的小介面
+class MasterCommunicator {
+ public:
+  virtual ~MasterCommunicator() = default;
+
+  // 只需要宣告我們會用到的功能！
+  virtual grpc::Status SendHeartbeat(grpc::ClientContext* context,
+                                     const gfs::HeartbeatRequest& request,
+                                     gfs::HeartbeatReply* reply) = 0;
+};
+
+class GrpcMasterCommunicator : public MasterCommunicator {
+ public:
+  explicit GrpcMasterCommunicator(std::shared_ptr<grpc::Channel> channel)
+      : stub_(gfs::MasterService::NewStub(channel)) {}
+
+  grpc::Status SendHeartbeat(grpc::ClientContext* context,
+                             const gfs::HeartbeatRequest& request,
+                             gfs::HeartbeatReply* reply) override {
+    // 這裡才真正呼叫底層的 gRPC Stub
+    return stub_->SendHeartbeat(context, request, reply);
+  }
+
+ private:
+  std::unique_ptr<gfs::MasterService::Stub> stub_;
+};
+
 class ChunkServer : public gfs::ChunkServerService::Service {
  public:
-  ChunkServer(std::shared_ptr<grpc::Channel> channel,
+  ChunkServer(std::unique_ptr<MasterCommunicator> master_comm,
               const std::string& server_address,
               std::shared_ptr<IFileSystem> fs);
   void Start();
@@ -24,10 +51,11 @@ class ChunkServer : public gfs::ChunkServerService::Service {
                            ::gfs::ReadChunkReply* response) override;
 
  private:
-  std::unique_ptr<gfs::MasterService::Stub> stub_;
+  // std::unique_ptr<gfs::MasterService::Stub> stub_;
   std::atomic<bool> is_running_{true};
   std::string server_address_;
   std::shared_ptr<IFileSystem> fs_;
+  std::unique_ptr<MasterCommunicator> master_comm_;
 };
 
 #endif  // GFS_LITE_CHUNK_SERVER_H_

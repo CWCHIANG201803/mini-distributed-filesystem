@@ -12,8 +12,9 @@
 
 class Client {
  public:
-  Client(std::shared_ptr<grpc::Channel> channel,
-         const std::string& client_address = "");
+  explicit Client(std::shared_ptr<grpc::Channel> channel,
+                  const std::string& client_address = "",
+                  int retry_delay_ms = 3000);
 
   bool CreateFile(const std::string& file_name);
 
@@ -43,6 +44,7 @@ class Client {
   std::string client_address_;
   std::map<std::string, std::pair<std::string, std::vector<std::string>>>
       chunk_handle_replica_map_;
+  int retry_delay_ms_;
 };
 
 #endif  // GFS_LITE_CLIENT_H_

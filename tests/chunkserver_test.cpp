@@ -14,6 +14,16 @@ using ::testing::DoAll;
 using ::testing::Return;
 using ::testing::SetArgReferee;
 
+// 1. 建立假的轉接器
+class MockMasterCommunicator : public MasterCommunicator {
+ public:
+  // 使用 MOCK_METHOD 巨集攔截呼叫
+  MOCK_METHOD(grpc::Status, SendHeartbeat,
+              (grpc::ClientContext*, const gfs::HeartbeatRequest&,
+               gfs::HeartbeatReply*),
+              (override));
+};
+
 // ===================================================================
 // 1. Create Mock Service
 // Inherit the gRPC auto-generated Service and use MOCK_METHOD to intercept
@@ -37,30 +47,9 @@ class MockMasterService : public gfs::MasterService::Service {
 // ===================================================================
 class ChunkServerTest : public ::testing::Test {
  protected:
-  MockMasterService mock_master_;
-  std::unique_ptr<grpc::Server> server_;
-  std::string fake_server_address_ = "localhost:50051";
   std::unique_ptr<ChunkServer> chunk_server_;
 
-  void SetUp() override {
-    Logger::enable_info = false;
-    // Building a fake master server.
-    grpc::ServerBuilder builder;
-    builder.AddListeningPort(fake_server_address_,
-                             grpc::InsecureServerCredentials());
-    builder.RegisterService(&mock_master_);
-    server_ = builder.BuildAndStart();
-
-    // Create a Channel pointing to this fake Server and inject it to
-    // ChunkServer Though it is called chunk "server" literally, in fact it acts
-    // as a client.
-    auto channel = grpc::CreateChannel(fake_server_address_,
-                                       grpc::InsecureChannelCredentials());
-    chunk_server_ =
-        std::make_unique<ChunkServer>(channel, "192.168.1.100:50051", nullptr);
-  }
-
-  void TearDown() override { server_->Shutdown(); }
+  void SetUp() override { Logger::enable_info = false; }
 };
 
 // ===================================================================
@@ -68,21 +57,27 @@ class ChunkServerTest : public ::testing::Test {
 // ===================================================================
 TEST_F(ChunkServerTest, SendHeartbeatSuccessfully) {
   // [Arrange: write script]
-  // Expect (EXPECT_CALL) mock_master_ to be called SendHeartbeat once
-  // (Times(1))
-  EXPECT_CALL(mock_master_, SendHeartbeat(_, _, _))
+
+  auto mock_comm = std::make_unique<MockMasterCommunicator>();
+
+  EXPECT_CALL(*mock_comm, SendHeartbeat(testing::_, testing::_, testing::_))
       .Times(1)
-      .WillOnce([](::grpc::ServerContext* context,
-                   const ::gfs::HeartbeatRequest* request,
+      .WillOnce([](::grpc::ClientContext* context,  // 🌟 改成 ClientContext
+                   const ::gfs::HeartbeatRequest&
+                       request,  // 🌟 這裡通常是傳參考 (Reference)
                    ::gfs::HeartbeatReply* response) {
         // Verify if ChunkServer obediently sends its own ID over
-        EXPECT_EQ(request->chunkserver_id(), "192.168.1.100:50051");
+        // 注意：因為現在 request 是參考，所以要用 . 而不是 ->
+        EXPECT_EQ(request.chunkserver_id(), "192.168.1.100:50051");
 
         // Stand-in acting: set return value, pretend Master handled it
         // successfully
         response->set_success(true);
         return ::grpc::Status::OK;
       });
+
+  chunk_server_ = std::make_unique<ChunkServer>(std::move(mock_comm),
+                                                "192.168.1.100:50051", nullptr);
 
   // [Act: start run the target]
   bool result = chunk_server_->SendHeartbeatOnce();
@@ -111,12 +106,11 @@ class ChunkServerWriteTest : public ::testing::Test {
 
   void SetUp() override {
     mock_fs_ = std::make_shared<MockFileSystem>();
-    // 1. 製造一個合法但不會實際對外溝通的 Dummy Channel
-    auto dummy_channel =
-        grpc::CreateChannel("localhost:0", grpc::InsecureChannelCredentials());
+
     // 把假硬碟注入給 ChunkServer！完全不碰真實硬碟！
     chunk_server_ = std::make_unique<ChunkServer>(
-        dummy_channel, "192.168.1.100:50051", mock_fs_);
+        std::make_unique<MockMasterCommunicator>(), "192.168.1.100:50051",
+        mock_fs_);
   }
 };
 
@@ -150,10 +144,9 @@ class ChunkServerReadTest : public ::testing::Test {
   std::unique_ptr<ChunkServer> chunk_server_;
   void SetUp() override {
     mock_fs_ = std::make_shared<MockFileSystem>();
-    auto dummy_channel =
-        grpc::CreateChannel("localhost:0", grpc::InsecureChannelCredentials());
     chunk_server_ = std::make_unique<ChunkServer>(
-        dummy_channel, "192.168.1.100:50051", mock_fs_);
+        std::make_unique<MockMasterCommunicator>(), "192.168.1.100:50051",
+        mock_fs_);
   }
 };
 

@@ -5,9 +5,10 @@
 #include "logger.h"
 
 Client::Client(std::shared_ptr<grpc::Channel> channel,
-               const std::string& client_address)
+               const std::string& client_address, int retry_delay_ms)
     : stub_(gfs::MasterService::NewStub(channel)),
-      client_address_(client_address) {
+      client_address_(client_address),
+      retry_delay_ms_(retry_delay_ms) {
   LOG_INFO("[Client] Init the client " << client_address_);
 }
 
@@ -48,7 +49,7 @@ bool Client::CreateFile(const std::string& file_name) {
     }
 
     retries--;
-    std::this_thread::sleep_for(std::chrono::seconds(3));
+    std::this_thread::sleep_for(std::chrono::seconds(retry_delay_ms_));
   }
   return false;
 }
@@ -139,5 +140,5 @@ bool Client::FetchDataFromChunkServer(const std::string& chunkserver_ip,
   out_data = rep.data();
   LOG_INFO("[Client] Successfully read data \n" << out_data);
 
-    return true;
+  return true;
 }

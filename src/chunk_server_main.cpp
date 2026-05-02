@@ -25,7 +25,8 @@ int main(int argc, char* argv[]) {
   auto real_fs = std::make_shared<LocalFileSystem>();
   auto channel =
       grpc::CreateChannel(master_addr, grpc::InsecureChannelCredentials());
-  ChunkServer chunk_server(channel, my_addr, real_fs);
+  ChunkServer chunk_server(std::make_unique<GrpcMasterCommunicator>(channel),
+                           my_addr, real_fs);
 
   std::string listen_address = "0.0.0.0:50051";
   size_t colon_pos = my_addr.find_last_of(':');

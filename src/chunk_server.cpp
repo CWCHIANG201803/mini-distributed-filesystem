@@ -5,10 +5,10 @@
 
 #include "logger.h"
 
-ChunkServer::ChunkServer(std::shared_ptr<grpc::Channel> channel,
+ChunkServer::ChunkServer(std::unique_ptr<MasterCommunicator> master_comm,
                          const std::string& server_address,
                          std::shared_ptr<IFileSystem> fs)
-    : stub_(gfs::MasterService::NewStub(channel)),
+    : master_comm_(std::move(master_comm)),
       server_address_(server_address),
       fs_(fs) {
   LOG_INFO("[ChunkServer] Init the chunk server " << server_address_);
@@ -20,7 +20,7 @@ bool ChunkServer::SendHeartbeatOnce() {
   req.set_chunkserver_id(server_address_);
 
   gfs::HeartbeatReply rep;
-  ::grpc::Status status = stub_->SendHeartbeat(&context, req, &rep);
+  ::grpc::Status status = master_comm_->SendHeartbeat(&context, req, &rep);
   if (!status.ok()) {
     LOG_INFO("fail to connect to the master! Retrying in 5s...");
     return false;

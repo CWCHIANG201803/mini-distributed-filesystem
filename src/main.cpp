@@ -32,7 +32,8 @@ void RunChunkServer(const std::string& my_address) {
   auto channel = grpc::CreateChannel("127.0.0.1:50051",
                                      grpc::InsecureChannelCredentials());
   auto real_fs = std::make_shared<LocalFileSystem>();
-  ChunkServer chunk_server(channel, my_address, real_fs);
+  ChunkServer chunk_server(std::make_unique<GrpcMasterCommunicator>(channel),
+                           my_address, real_fs);
 
   // ChunkServer must also act as a server to receive client connections.
   grpc::ServerBuilder builder;
