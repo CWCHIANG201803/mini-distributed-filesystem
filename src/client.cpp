@@ -4,9 +4,10 @@
 
 #include "logger.h"
 
-Client::Client(std::shared_ptr<grpc::Channel> channel,
+Client::Client(std::unique_ptr<ClientMasterCommunicator> comm,
                const std::string& client_address, int retry_delay_ms)
-    : stub_(gfs::MasterService::NewStub(channel)),
+    : comm_(std::move(comm)),
+      // stub_(gfs::MasterService::NewStub(channel)),
       client_address_(client_address),
       retry_delay_ms_(retry_delay_ms) {
   LOG_INFO("[Client] Init the client " << client_address_);
@@ -20,7 +21,7 @@ bool Client::CreateFile(const std::string& file_name) {
     req.set_filename(file_name);
 
     gfs::CreateFileReply rep;
-    ::grpc::Status status = stub_->CreateFile(&context, req, &rep);
+    ::grpc::Status status = comm_->CreateFile(&context, req, &rep);
 
     // 1. First check if "network/RPC communication" succeeded.
     if (!status.ok()) {
@@ -98,7 +99,7 @@ bool Client::GetChunkLocationFromMaster(
   req.set_chunk_index(chunk_index);
   gfs::GetChunkLocationReply rep;
 
-  ::grpc::Status status = stub_->GetChunkLocation(&context, req, &rep);
+  ::grpc::Status status = comm_->GetChunkLocation(&context, req, &rep);
   if (!status.ok()) {
     LOG_ERROR("[Client] Unable to get correct result. Error code: "
               << status.error_code() << ", msg: " << status.error_message());

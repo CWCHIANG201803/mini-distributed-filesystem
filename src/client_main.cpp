@@ -17,7 +17,8 @@ int main(int argc, char* argv[]) {
       grpc::CreateChannel(master_addr, grpc::InsecureChannelCredentials());
 
   // As explained by AI, there is no need to have ip for the client
-  Client client(channel, "Terminal-Agent-007");
+  Client client(std::make_unique<GrpcClientMasterCommunicator>(channel),
+                "Terminal-Agent-007");
 
   // The following is a temporary implementation for testing the system.
   // In the future, we should implement the client like a shell in which user

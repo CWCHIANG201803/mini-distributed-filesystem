@@ -10,9 +10,44 @@
 
 #include "gfs.grpc.pb.h"
 
+class ClientMasterCommunicator {
+ public:
+  virtual ~ClientMasterCommunicator() = default;
+
+  virtual grpc::Status CreateFile(grpc::ClientContext* context,
+                                  const gfs::CreateFileRequest& request,
+                                  gfs::CreateFileReply* reply) = 0;
+
+  virtual grpc::Status GetChunkLocation(
+      grpc::ClientContext* context, const gfs::GetChunkLocationRequest& request,
+      gfs::GetChunkLocationReply* reply) = 0;
+};
+
+// 這是正式上線用的真實 gRPC 轉接器
+class GrpcClientMasterCommunicator : public ClientMasterCommunicator {
+ public:
+  explicit GrpcClientMasterCommunicator(std::shared_ptr<grpc::Channel> channel)
+      : stub_(gfs::MasterService::NewStub(channel)) {}
+
+  grpc::Status CreateFile(grpc::ClientContext* context,
+                          const gfs::CreateFileRequest& request,
+                          gfs::CreateFileReply* reply) override {
+    return stub_->CreateFile(context, request, reply);
+  }
+
+  grpc::Status GetChunkLocation(grpc::ClientContext* context,
+                                const gfs::GetChunkLocationRequest& request,
+                                gfs::GetChunkLocationReply* reply) override {
+    return stub_->GetChunkLocation(context, request, reply);
+  }
+
+ private:
+  std::unique_ptr<gfs::MasterService::Stub> stub_;
+};
+
 class Client {
  public:
-  explicit Client(std::shared_ptr<grpc::Channel> channel,
+  explicit Client(std::unique_ptr<ClientMasterCommunicator> comm,
                   const std::string& client_address = "",
                   int retry_delay_ms = 3000);
 
@@ -40,7 +75,8 @@ class Client {
                                 int length, std::string& out_data);
 
  private:
-  std::unique_ptr<gfs::MasterService::Stub> stub_;
+  // std::unique_ptr<gfs::MasterService::Stub> stub_;
+  std::unique_ptr<ClientMasterCommunicator> comm_;
   std::string client_address_;
   std::map<std::string, std::pair<std::string, std::vector<std::string>>>
       chunk_handle_replica_map_;

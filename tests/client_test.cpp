@@ -9,20 +9,17 @@
 using ::testing::_;  // Wildcard matcher.
 using ::testing::Return;
 
-// Mock class name should be unique; otherwise, it will lead to unexpected
-// behavior.
-class ClientMockMasterService : public gfs::MasterService::Service {
+// 1. 全新的 Mock 轉接器 (取代舊的 Server 繼承)
+class MockClientMasterCommunicator : public ClientMasterCommunicator {
  public:
   MOCK_METHOD(::grpc::Status, CreateFile,
-              (::grpc::ServerContext * context,
-               const ::gfs::CreateFileRequest* request,
-               ::gfs::CreateFileReply* response),
+              (::grpc::ClientContext*, const ::gfs::CreateFileRequest&,
+               ::gfs::CreateFileReply*),
               (override));
-  // 新增：攔截 GetChunkLocation 請求
+
   MOCK_METHOD(::grpc::Status, GetChunkLocation,
-              (::grpc::ServerContext * context,
-               const ::gfs::GetChunkLocationRequest* request,
-               ::gfs::GetChunkLocationReply* response),
+              (::grpc::ClientContext*, const ::gfs::GetChunkLocationRequest&,
+               ::gfs::GetChunkLocationReply*),
               (override));
 };
 
@@ -38,42 +35,21 @@ class ClientMockChunkServerService : public gfs::ChunkServerService::Service {
 
 class ClientTest : public ::testing::Test {
  protected:
-  ClientMockMasterService mock_master_;
-  std::unique_ptr<grpc::Server> server_;
   std::unique_ptr<Client> client_;
 
-  void SetUp() override {
-    Logger::enable_info = false;
-    grpc::ServerBuilder builder;
-    int bound_port = 0;  // Receive OS-assigned random port.
-
-    // 1. Specify port as 0 to let the OS randomly assign an unused port.
-    builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(),
-                             &bound_port);
-    builder.RegisterService(&mock_master_);
-    server_ = builder.BuildAndStart();
-
-    // 2. Create a dedicated dynamic address for client to connect to
-    //    (e.g., 127.0.0.1:48212).
-    std::string actual_address = "127.0.0.1:" + std::to_string(bound_port);
-    LOG_INFO("[Test Debug] Fake Server has launched at " << actual_address);
-
-    auto channel =
-        grpc::CreateChannel(actual_address, grpc::InsecureChannelCredentials());
-    client_ = std::make_unique<Client>(channel, "192.168.1.100:50051", 0);
-  }
-
-  void TearDown() override { server_->Shutdown(); }
+  void SetUp() override { Logger::enable_info = false; }
 };
 
 TEST_F(ClientTest, CreateFileSuccessfullyOnce) {
   // [Arrange]
-  EXPECT_CALL(mock_master_, CreateFile(_, _, _))
+  auto mock_comm = std::make_unique<MockClientMasterCommunicator>();
+
+  EXPECT_CALL(*mock_comm, CreateFile(_, _, _))
       .Times(1)
-      .WillOnce([](::grpc::ServerContext* context,
-                   const ::gfs::CreateFileRequest* request,
+      .WillOnce([](::grpc::ClientContext* context,
+                   const ::gfs::CreateFileRequest& request,
                    ::gfs::CreateFileReply* response) {
-        EXPECT_EQ(request->filename(), "/a/b/c.txt");
+        EXPECT_EQ(request.filename(), "/a/b/c.txt");
 
         response->set_chunk_handle("chunk-1001");
         response->add_replica_locations("192.168.0.101:50051");
@@ -87,6 +63,8 @@ TEST_F(ClientTest, CreateFileSuccessfullyOnce) {
       });
 
   // [Act]
+  client_ =
+      std::make_unique<Client>(std::move(mock_comm), "192.168.1.100:50051", 0);
   bool result = client_->CreateFile("/a/b/c.txt");
 
   // [Assert]
@@ -94,24 +72,25 @@ TEST_F(ClientTest, CreateFileSuccessfullyOnce) {
 }
 
 TEST_F(ClientTest, CreateFileFailTwiceSuccessLast) {
-  EXPECT_CALL(mock_master_, CreateFile(_, _, _))
+  auto mock_comm = std::make_unique<MockClientMasterCommunicator>();
+  EXPECT_CALL(*mock_comm, CreateFile(_, _, _))
       .Times(3)
-      .WillOnce([](::grpc::ServerContext* context,
-                   const ::gfs::CreateFileRequest* request,
+      .WillOnce([](::grpc::ClientContext* context,
+                   const ::gfs::CreateFileRequest& request,
                    ::gfs::CreateFileReply* response) {
         // 1st call: Mock insufficient chunk servers.
         response->set_success(false);
         return ::grpc::Status::OK;
       })
-      .WillOnce([](::grpc::ServerContext* context,
-                   const ::gfs::CreateFileRequest* request,
+      .WillOnce([](::grpc::ClientContext* context,
+                   const ::gfs::CreateFileRequest& request,
                    ::gfs::CreateFileReply* response) {
         // 2nd call: Still insufficient chunk servers.
         response->set_success(false);
         return ::grpc::Status::OK;
       })
-      .WillOnce([](::grpc::ServerContext* context,
-                   const ::gfs::CreateFileRequest* request,
+      .WillOnce([](::grpc::ClientContext* context,
+                   const ::gfs::CreateFileRequest& request,
                    ::gfs::CreateFileReply* response) {
         // 3rd call: Success with enough chunk servers.
         response->set_chunk_handle("chunk-1000");
@@ -121,37 +100,41 @@ TEST_F(ClientTest, CreateFileFailTwiceSuccessLast) {
         response->set_success(true);
         return ::grpc::Status::OK;
       });
-
+  client_ =
+      std::make_unique<Client>(std::move(mock_comm), "192.168.1.100:50051", 0);
   bool result = client_->CreateFile("/a/b/c.txt");
   EXPECT_TRUE(result);
 }
 
 TEST_F(ClientTest, UnableCreateFile) {
-  EXPECT_CALL(mock_master_, CreateFile(_, _, _))
+  auto mock_comm = std::make_unique<MockClientMasterCommunicator>();
+  EXPECT_CALL(*mock_comm, CreateFile(_, _, _))
       .Times(6)  // Expect client to call 6 times (3 retries + initial call).
-      .WillRepeatedly([](::grpc::ServerContext* context,
-                         const ::gfs::CreateFileRequest* request,
+      .WillRepeatedly([](::grpc::ClientContext* context,
+                         const ::gfs::CreateFileRequest& request,
                          ::gfs::CreateFileReply* response) {
         // Simulate master saying machines are not enough (insufficient
         // resources).
         response->set_success(false);
         return ::grpc::Status::OK;
       });
-
+  client_ =
+      std::make_unique<Client>(std::move(mock_comm), "192.168.1.100:50051", 0);
   bool result = client_->CreateFile("/a/b/c.txt");
   EXPECT_FALSE(result);
 }
 
 TEST_F(ClientTest, GetChunkLocationSuccess_ReturnsHandleAndIPs) {
   // [Arrange] 預期 Client 會去呼叫 Master 詢問位置
-  EXPECT_CALL(mock_master_, GetChunkLocation(_, _, _))
+  auto mock_comm = std::make_unique<MockClientMasterCommunicator>();
+  EXPECT_CALL(*mock_comm, GetChunkLocation(_, _, _))
       .Times(1)
-      .WillOnce([](::grpc::ServerContext* context,
-                   const ::gfs::GetChunkLocationRequest* request,
+      .WillOnce([](::grpc::ClientContext* context,
+                   const ::gfs::GetChunkLocationRequest& request,
                    ::gfs::GetChunkLocationReply* response) {
         // 驗證 Client 送出的請求內容是否正確
-        EXPECT_EQ(request->filename(), "/test_read.txt");
-        EXPECT_EQ(request->chunk_index(), 0);
+        EXPECT_EQ(request.filename(), "/test_read.txt");
+        EXPECT_EQ(request.chunk_index(), 0);
 
         // 模擬 Master 查表後，回傳 Chunk Handle 和兩台 ChunkServer 的 IP
         response->set_chunk_handle("chunk-999");
@@ -161,6 +144,8 @@ TEST_F(ClientTest, GetChunkLocationSuccess_ReturnsHandleAndIPs) {
         return ::grpc::Status::OK;
       });
 
+  client_ =
+      std::make_unique<Client>(std::move(mock_comm), "192.168.1.100:50051", 0);
   // 準備接收回傳值的變數
   std::string handle;
   std::vector<std::string> ips;
@@ -221,9 +206,10 @@ TEST_F(ClientToChunkServerTest, FetchDataSuccess_ReturnsData) {
       });
 
   // 建立一個 Client (Master 連線不重要，給假的即可，因為這個測試不會用到)
-  auto dummy_channel =
-      grpc::CreateChannel("127.0.0.1:1", grpc::InsecureChannelCredentials());
-  Client client(dummy_channel, "dummy_master_ip");
+  // auto dummy_channel =
+  //     grpc::CreateChannel("127.0.0.1:1", grpc::InsecureChannelCredentials());
+  auto dummy_master_comm = std::make_unique<MockClientMasterCommunicator>();
+  Client client(std::move(dummy_master_comm), "dummy_master_ip");
 
   std::string result_data;
 
