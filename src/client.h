@@ -10,6 +10,43 @@
 
 #include "gfs.grpc.pb.h"
 
+class ClientChunkServerCommunicator {
+ public:
+  virtual ~ClientChunkServerCommunicator() = default;
+
+  // 注意：我們把 chunkserver_ip 當作第一個參數傳進來！
+  virtual grpc::Status ReadChunk(const std::string& chunkserver_ip,
+                                 grpc::ClientContext* context,
+                                 const gfs::ReadChunkRequest& request,
+                                 gfs::ReadChunkReply* reply) = 0;
+
+  virtual grpc::Status WriteChunk(const std::string& chunkserver_ip,
+                                  grpc::ClientContext* context,
+                                  const gfs::WriteChunkRequest& request,
+                                  gfs::WriteChunkReply* reply) = 0;
+};
+
+// 2. 正式環境用的真實實作
+class GrpcClientChunkServerCommunicator : public ClientChunkServerCommunicator {
+ public:
+  grpc::Status ReadChunk(const std::string& ip, grpc::ClientContext* context,
+                         const gfs::ReadChunkRequest& request,
+                         gfs::ReadChunkReply* reply) override {
+    // 收到 IP 後，當場建立 Channel 和 Stub
+    auto channel = grpc::CreateChannel(ip, grpc::InsecureChannelCredentials());
+    auto stub = gfs::ChunkServerService::NewStub(channel);
+    return stub->ReadChunk(context, request, reply);
+  }
+
+  grpc::Status WriteChunk(const std::string& ip, grpc::ClientContext* context,
+                          const gfs::WriteChunkRequest& request,
+                          gfs::WriteChunkReply* reply) override {
+    auto channel = grpc::CreateChannel(ip, grpc::InsecureChannelCredentials());
+    auto stub = gfs::ChunkServerService::NewStub(channel);
+    return stub->WriteChunk(context, request, reply);
+  }
+};
+
 class ClientMasterCommunicator {
  public:
   virtual ~ClientMasterCommunicator() = default;
@@ -48,6 +85,7 @@ class GrpcClientMasterCommunicator : public ClientMasterCommunicator {
 class Client {
  public:
   explicit Client(std::unique_ptr<ClientMasterCommunicator> comm,
+                  std::unique_ptr<ClientChunkServerCommunicator> cs_comm,
                   const std::string& client_address = "",
                   int retry_delay_ms = 3000);
 
@@ -76,7 +114,8 @@ class Client {
 
  private:
   // std::unique_ptr<gfs::MasterService::Stub> stub_;
-  std::unique_ptr<ClientMasterCommunicator> comm_;
+  std::unique_ptr<ClientMasterCommunicator> master_comm_;
+  std::unique_ptr<ClientChunkServerCommunicator> cs_comm_;
   std::string client_address_;
   std::map<std::string, std::pair<std::string, std::vector<std::string>>>
       chunk_handle_replica_map_;

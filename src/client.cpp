@@ -4,10 +4,11 @@
 
 #include "logger.h"
 
-Client::Client(std::unique_ptr<ClientMasterCommunicator> comm,
+Client::Client(std::unique_ptr<ClientMasterCommunicator> master_comm,
+               std::unique_ptr<ClientChunkServerCommunicator> cs_comm,
                const std::string& client_address, int retry_delay_ms)
-    : comm_(std::move(comm)),
-      // stub_(gfs::MasterService::NewStub(channel)),
+    : master_comm_(std::move(master_comm)),
+      cs_comm_(std::move(cs_comm)),
       client_address_(client_address),
       retry_delay_ms_(retry_delay_ms) {
   LOG_INFO("[Client] Init the client " << client_address_);
@@ -21,7 +22,7 @@ bool Client::CreateFile(const std::string& file_name) {
     req.set_filename(file_name);
 
     gfs::CreateFileReply rep;
-    ::grpc::Status status = comm_->CreateFile(&context, req, &rep);
+    ::grpc::Status status = master_comm_->CreateFile(&context, req, &rep);
 
     // 1. First check if "network/RPC communication" succeeded.
     if (!status.ok()) {
@@ -99,7 +100,7 @@ bool Client::GetChunkLocationFromMaster(
   req.set_chunk_index(chunk_index);
   gfs::GetChunkLocationReply rep;
 
-  ::grpc::Status status = comm_->GetChunkLocation(&context, req, &rep);
+  ::grpc::Status status = master_comm_->GetChunkLocation(&context, req, &rep);
   if (!status.ok()) {
     LOG_ERROR("[Client] Unable to get correct result. Error code: "
               << status.error_code() << ", msg: " << status.error_message());
@@ -120,10 +121,6 @@ bool Client::GetChunkLocationFromMaster(
 bool Client::FetchDataFromChunkServer(const std::string& chunkserver_ip,
                                       const std::string& handle, int offset,
                                       int length, std::string& out_data) {
-  auto channel =
-      grpc::CreateChannel(chunkserver_ip, grpc::InsecureChannelCredentials());
-  auto chunk_stub = gfs::ChunkServerService::NewStub(channel);
-
   ::grpc::ClientContext context;
   gfs::ReadChunkRequest req;
   req.set_chunk_handle(handle);
@@ -131,8 +128,8 @@ bool Client::FetchDataFromChunkServer(const std::string& chunkserver_ip,
   req.set_length(length);
 
   gfs::ReadChunkReply rep;
-
-  ::grpc::Status status = chunk_stub->ReadChunk(&context, req, &rep);
+  ::grpc::Status status =
+      cs_comm_->ReadChunk(chunkserver_ip, &context, req, &rep);
   if (!status.ok()) {
     LOG_ERROR("[Client] Unable to get correct result. Error code: "
               << status.error_code() << ", msg: " << status.error_message());

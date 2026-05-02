@@ -18,6 +18,7 @@ int main(int argc, char* argv[]) {
 
   // As explained by AI, there is no need to have ip for the client
   Client client(std::make_unique<GrpcClientMasterCommunicator>(channel),
+                std::make_unique<GrpcClientChunkServerCommunicator>(),
                 "Terminal-Agent-007");
 
   // The following is a temporary implementation for testing the system.
