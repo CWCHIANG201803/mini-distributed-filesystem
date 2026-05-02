@@ -58,14 +58,24 @@ void RunClient() {
 
   std::string file_name = "/a/b/c.txt";
   LOG_INFO(">>> Client starts creating file...");
+  std::string chunk_handle;
   if (client.CreateFile(file_name)) {
-    std::string chunk_handle = client.GetChunkHandle(file_name);
+    chunk_handle = client.GetChunkHandle(file_name);
     std::vector<std::string> replica_locations = client.GetReplicas(file_name);
 
     std::string data = "Hello, GFS In-Process World!";
     LOG_INFO(">>> Client starts writing data to: " << replica_locations[0]);
     client.WriteChunk(chunk_handle, replica_locations[0], 0, data);
   }
+
+  LOG_INFO(">>> Client starts reading file...");
+
+  // bool result =
+  // client_->GetChunkLocationFromMaster("/test_read.txt", 0, handle, ips);
+  std::vector<std::string> ips;
+  client.GetChunkLocationFromMaster(file_name, 0, chunk_handle, ips);
+  std::string out_data;
+  client.FetchDataFromChunkServer(ips[0], chunk_handle, 0, 100, out_data);
 }
 
 int main() {

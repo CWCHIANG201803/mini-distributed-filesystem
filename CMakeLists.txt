@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.19)
-project(GFSLite CXX)
+project(MiniDistributedFileSystem CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -49,7 +49,7 @@ enable_testing()
 # find gtest package
 find_package(GTest CONFIG REQUIRED)
 
-add_executable(gfs_test
+add_executable(mini_ds_test
     tests/master_test.cpp
     tests/namespace_manager_test.cpp
     tests/chunkserver_test.cpp
@@ -63,25 +63,25 @@ add_executable(gfs_test
 )
 
 # 確保你的 target 有連結到 gRPC 和 GTest 的函式庫
-target_link_libraries(gfs_test
+target_link_libraries(mini_ds_test
     PRIVATE
     GTest::gtest_main
     GTest::gmock  # <--- Add gmock library
     gRPC::grpc++
     protobuf::libprotobuf
 )
-target_include_directories(gfs_test PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
-target_include_directories(gfs_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(mini_ds_test PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
+target_include_directories(mini_ds_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 include(GoogleTest)
-gtest_discover_tests(gfs_test)
+gtest_discover_tests(mini_ds_test)
 
 # 5. 註冊測試給 CTest (CMake 內建的測試跑者)
-add_test(NAME GfsLiteTests COMMAND gfs_test)
+add_test(NAME GfsLiteTests COMMAND mini_ds_test)
 
 # ==========================================================
 # 2. 編譯真正的主程式執行檔 (新增這個區塊)
 # ==========================================================
-add_executable(gfs_main
+add_executable(mini_ds_main
     src/main.cpp
     src/master.cpp
     src/namespace_manager.cpp
@@ -92,10 +92,10 @@ add_executable(gfs_main
     ${GRPC_SRC}
 )
 
-target_link_libraries(gfs_main
+target_link_libraries(mini_ds_main
     PRIVATE
     gRPC::grpc++
     protobuf::libprotobuf
 )
 
-target_include_directories(gfs_main PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_include_directories(mini_ds_main PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")

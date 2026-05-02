@@ -22,7 +22,7 @@ struct ChunkServerInfo {
 
 class Master : public gfs::MasterService::Service {
  public:
-  Master();
+  Master(bool run_background_threads = true);
   ~Master();
   ::grpc::Status SendHeartbeat(::grpc::ServerContext* context,
                                const ::gfs::HeartbeatRequest* request,
@@ -37,6 +37,10 @@ class Master : public gfs::MasterService::Service {
 
  private:
   std::unordered_map<std::string, ChunkServerInfo> chunk_server_info_;
+
+  // key: chunk_handler, val: list of replica locations
+  std::unordered_map<std::string, std::vector<std::string>>
+      chunk_handler_replica_map_;
   std::shared_mutex mtx_;
   std::atomic<bool> is_running_{true};
 
@@ -49,6 +53,7 @@ class Master : public gfs::MasterService::Service {
   NamespaceManager namespace_manager_;
 
   std::atomic<uint64_t> next_chunk_handle_{1000};
+  bool run_background_threads_;
 };
 
 #endif  // GFS_LITE_MASTER_H_

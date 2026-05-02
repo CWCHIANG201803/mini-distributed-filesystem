@@ -15,6 +15,9 @@ class MasterServiceTest : public ::testing::Test {
   gfs::CreateFileRequest request_;
   gfs::CreateFileReply reply_;
 
+  // Use constructor to change state
+  MasterServiceTest() : master_(false) {}
+
   // SetUp() runs automatically before each TEST_F
   void SetUp() override {
     Logger::enable_info = false;
@@ -104,6 +107,9 @@ TEST_F(MasterServiceTest, ProcessHeartbeatSuccessfully) {
 
 TEST_F(MasterServiceTest, GetChunkLocationSuccess) {
   // [Arrange]
+
+  RegisterFakeChunkServers(3);
+  // server should be enough!
   // 1. 為了讓 Master 能查到資料，你必須先在它的肚子裡塞點東西。
   // 最簡單的做法：直接呼叫 CreateFile 建立一個測試檔案。
   gfs::CreateFileRequest create_req;
@@ -111,7 +117,12 @@ TEST_F(MasterServiceTest, GetChunkLocationSuccess) {
   create_req.set_chunkindex(0);
   gfs::CreateFileReply create_reply;
   grpc::ServerContext create_context;
-  master_.CreateFile(&create_context, &create_req, &create_reply);
+  auto create_status =
+      master_.CreateFile(&create_context, &create_req, &create_reply);
+
+  ASSERT_TRUE(create_status.ok());
+  ASSERT_TRUE(create_reply.success())
+      << "CreateFile 失敗，可能是 ChunkServer 不足 3 台";
 
   // 記住建立時產生的 chunk_handle
   std::string expected_handle = create_reply.chunk_handle();

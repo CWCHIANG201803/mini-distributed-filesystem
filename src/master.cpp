@@ -4,10 +4,18 @@
 
 #include "logger.h"
 
-Master::Master() : sweeper_thread_(&Master::SweeperLoop, this) {
+Master::Master(bool run_background_threads)
+    : run_background_threads_(run_background_threads) {
   // LOG_INFO("init the master" );
   root_ = std::make_unique<MetadataNode>();
   root_->type = NodeType::DIRECTORY;
+
+  if (run_background_threads_) {
+    // 這裡會產生一個新的 thread 物件，並透過 Move Assignment 塞給
+    // sweeper_thread_
+    sweeper_thread_ = std::thread(&Master::SweeperLoop, this);
+    LOG_INFO("[Master] Background sweeper thread started.");
+  }
 }
 
 Master::~Master() {
@@ -69,11 +77,21 @@ void Master::SweeperLoop() {
                                   const gfs::CreateFileRequest* request,
                                   gfs::CreateFileReply* response) {
   std::string file_name = request->filename();
+  int32_t chunk_index = request->chunkindex();
+
+  if (chunk_index != 0) {
+    LOG_ERROR("[Master] CreateFile should start with chunk_index 0");
+    response->set_success(false);
+    return ::grpc::Status(::grpc::StatusCode::INVALID_ARGUMENT,
+                          "New file must start at chunk index 0");
+  }
+
   MetadataNode* new_node =
       namespace_manager_.CreateNode(file_name, NodeType::FILE);
   if (!new_node) {
     response->set_success(false);
-    return ::grpc::Status::OK;
+    return ::grpc::Status(::grpc::StatusCode::ALREADY_EXISTS,
+                          "File already exists");
   }
 
   // Pick out alive servers.
@@ -107,7 +125,10 @@ void Master::SweeperLoop() {
 
   for (int idx = 0; idx < alive_servers.size(); ++idx) {
     response->add_replica_locations(alive_servers[idx]);
+    // Need to keep track of mapping between chunk_handler and replica locations
+    chunk_handler_replica_map_[handle_str].push_back(alive_servers[idx]);
   }
+
   LOG_INFO("[Master] File "
            << file_name
            << " successfully created, allocated chunk: " << handle_str);
@@ -118,5 +139,35 @@ void Master::SweeperLoop() {
     ::grpc::ServerContext* context,
     const ::gfs::GetChunkLocationRequest* request,
     ::gfs::GetChunkLocationReply* response) {
+  /*
+  request
+      # file name
+      # chunk index
+  reply
+      # chunk_handle
+      # replica_locations
+  */
+  {
+    std::unique_lock<std::shared_mutex> lock(mtx_);
+    std::string file_name = request->filename();
+    MetadataNode* node = namespace_manager_.FindNode(file_name);
+    if (!node) {
+      return ::grpc::Status(::grpc::StatusCode::NOT_FOUND,
+                            "The file does not exist");
+    }
+
+    if (request->chunk_index() >= node->chunk_handles.size()) {
+      return ::grpc::Status(::grpc::StatusCode::NOT_FOUND,
+                            "The chunk index is not found");
+    }
+    std::string chunk_handle = node->chunk_handles[request->chunk_index()];
+    response->set_chunk_handle(chunk_handle);
+    if (chunk_handler_replica_map_.count(chunk_handle) > 0) {
+      for (const std::string& location :
+           chunk_handler_replica_map_[chunk_handle])
+        response->add_replica_locations(location);
+    }
+  }
+
   return ::grpc::Status::OK;
 }

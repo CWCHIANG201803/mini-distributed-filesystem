@@ -56,5 +56,15 @@ void ChunkServer::Start() {
 ::grpc::Status ChunkServer::ReadChunk(::grpc::ServerContext* context,
                                       const ::gfs::ReadChunkRequest* request,
                                       ::gfs::ReadChunkReply* response) {
+  std::string file_path = "/tmp/gfs_chunks/" + request->chunk_handle();
+  std::string out_data;
+  bool success = fs_->ReadChunkData(request->chunk_handle(), request->offset(),
+                                    request->length(), out_data);
+
+  response->set_success(success);
+  if (success) {
+    response->set_data(out_data);
+  }
+
   return ::grpc::Status::OK;
 }

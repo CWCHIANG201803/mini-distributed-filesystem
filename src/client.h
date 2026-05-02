@@ -34,9 +34,9 @@ class Client {
                                   std::string& out_chunk_handle,
                                   std::vector<std::string>& out_replica_ips);
 
-  bool FetchDataFromChunkServer(const std::string& ip,
-                                const std::string& handle,
-                                std::string& out_data);
+  bool FetchDataFromChunkServer(const std::string& chunkserver_ip,
+                                const std::string& handle, int offset,
+                                int length, std::string& out_data);
 
  private:
   std::unique_ptr<gfs::MasterService::Stub> stub_;

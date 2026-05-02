@@ -90,5 +90,33 @@ bool LocalFileSystem::WriteFile(const std::string& path, int offset,
 
 bool LocalFileSystem::ReadChunkData(const std::string& chunk_handle, int offset,
                                     int length, std::string& out_data) {
+  std::string path = "/tmp/gfs_chunks/" + chunk_handle;
+  if (!fs::exists(path)) {
+    LOG_ERROR("the chunk handle " << chunk_handle << "does not exist!");
+    return false;
+  }
+
+  std::ifstream file(path, std::ios::in | std::ios::binary);
+
+  if (!file.is_open()) {
+    LOG_ERROR("Unable to open file " << path << "for reading:");
+  }
+  // prepare a container loading the result.
+  out_data.resize(length);
+  file.seekg(offset, std::ios::beg);
+  file.read(&out_data[0], length);
+
+  if (file.bad()) {
+    LOG_ERROR("Error occurred while reading data from " << path);
+    return false;
+  }
+
+  out_data.resize(file.gcount());
+
+  LOG_INFO("Read data successfully. The output result is ");
+  LOG_INFO("\"\"\"");
+  LOG_INFO(out_data);
+  LOG_INFO("\"\"\"");
+
   return true;
 }

@@ -211,6 +211,8 @@ TEST_F(ClientToChunkServerTest, FetchDataSuccess_ReturnsData) {
                    ::gfs::ReadChunkReply* response) {
         // 驗證 Client 有沒有傳對參數
         EXPECT_EQ(request->chunk_handle(), "chunk-999");
+        EXPECT_EQ(request->offset(), 0);
+        EXPECT_EQ(request->length(), 100);
 
         // 模擬 ChunkServer 成功從硬碟讀出資料並回傳
         response->set_data("Hello Distributed World!");
@@ -226,8 +228,8 @@ TEST_F(ClientToChunkServerTest, FetchDataSuccess_ReturnsData) {
   std::string result_data;
 
   // [Act] 呼叫 Client 的 API，並傳入假的 ChunkServer IP
-  bool result =
-      client.FetchDataFromChunkServer(cs_address_, "chunk-999", result_data);
+  bool result = client.FetchDataFromChunkServer(cs_address_, "chunk-999", 0,
+                                                100, result_data);
 
   // [Assert] 驗證 Client 是否順利把資料拿回來了
   EXPECT_TRUE(result);

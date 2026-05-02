@@ -58,7 +58,7 @@ message GetChunkLocationReply {
 
 service ChunkServerService {
     rpc WriteChunk(WriteChunkRequest) returns (WriteChunkReply) {}
-    rpc ReadChunk(ReadChunkRequest) returns (ReadChunkReply);
+    rpc ReadChunk(ReadChunkRequest) returns (ReadChunkReply) {}
 }
 
 // Request by client to chunk server for writing chunk
