@@ -5,9 +5,9 @@
 
 #include "logger.h"
 
-ChunkServer::ChunkServer(std::unique_ptr<MasterCommunicator> master_comm,
-                         const std::string& server_address,
-                         std::shared_ptr<IFileSystem> fs)
+ChunkServer::ChunkServer(
+    std::unique_ptr<ChunkServerMasterCommunicator> master_comm,
+    const std::string& server_address, std::shared_ptr<IFileSystem> fs)
     : master_comm_(std::move(master_comm)),
       server_address_(server_address),
       fs_(fs) {

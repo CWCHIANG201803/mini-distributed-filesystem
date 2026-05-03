@@ -39,7 +39,7 @@ target_link_libraries(master PRIVATE gRPC::grpc++ protobuf::libprotobuf)
 target_include_directories(master PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 
-add_executable(client src/client_main.cpp src/client.cpp ${PROTO_SRC} ${GRPC_SRC})
+add_executable(client src/client_main.cpp src/client.cpp src/command_line_interface.cpp ${PROTO_SRC} ${GRPC_SRC})
 target_link_libraries(client PRIVATE gRPC::grpc++ protobuf::libprotobuf)
 target_include_directories(client PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
@@ -54,10 +54,12 @@ add_executable(mini_ds_test
     tests/namespace_manager_test.cpp
     tests/chunkserver_test.cpp
     tests/client_test.cpp
+    tests/command_line_interface_test.cpp
     src/master.cpp
     src/namespace_manager.cpp
     src/chunk_server.cpp
     src/client.cpp
+    src/command_line_interface.cpp
     ${PROTO_SRC}
     ${GRPC_SRC}
 )
@@ -99,3 +101,25 @@ target_link_libraries(mini_ds_main
 )
 
 target_include_directories(mini_ds_main PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+
+
+# === 獨立的整合測試 ===
+add_executable(mini_ds_integration_test
+    tests/integration_test.cpp
+    src/master.cpp
+    src/namespace_manager.cpp
+    src/chunk_server.cpp
+    src/client.cpp
+    src/local_file_system.cpp
+    ${PROTO_SRC}
+    ${GRPC_SRC}
+)
+target_link_libraries(mini_ds_integration_test
+    PRIVATE
+    GTest::gtest_main
+    GTest::gmock
+    gRPC::grpc++
+    protobuf::libprotobuf
+)
+target_include_directories(mini_ds_integration_test PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
+gtest_discover_tests(mini_ds_integration_test)

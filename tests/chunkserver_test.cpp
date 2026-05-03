@@ -8,38 +8,12 @@
 #include "chunk_server.h"
 #include "file_system.h"
 #include "logger.h"
+#include "mocks/mock_chunkserver_communicators.h"
 
 using ::testing::_;
 using ::testing::DoAll;
 using ::testing::Return;
 using ::testing::SetArgReferee;
-
-// 1. 建立假的轉接器
-class MockMasterCommunicator : public MasterCommunicator {
- public:
-  // 使用 MOCK_METHOD 巨集攔截呼叫
-  MOCK_METHOD(grpc::Status, SendHeartbeat,
-              (grpc::ClientContext*, const gfs::HeartbeatRequest&,
-               gfs::HeartbeatReply*),
-              (override));
-};
-
-// ===================================================================
-// 1. Create Mock Service
-// Inherit the gRPC auto-generated Service and use MOCK_METHOD to intercept
-// functions
-// ===================================================================
-class MockMasterService : public gfs::MasterService::Service {
- public:
-  // Syntax: MOCK_METHOD(return type, function name, (parameter list),
-  // (qualifiers)); Get signature of the function and identify: return type,
-  // func name, input param
-  MOCK_METHOD(::grpc::Status, SendHeartbeat,
-              (::grpc::ServerContext * context,
-               const ::gfs::HeartbeatRequest* request,
-               ::gfs::HeartbeatReply* response),
-              (override));
-};
 
 // ===================================================================
 // 2. Test Fixture
@@ -58,7 +32,7 @@ class ChunkServerTest : public ::testing::Test {
 TEST_F(ChunkServerTest, SendHeartbeatSuccessfully) {
   // [Arrange: write script]
 
-  auto mock_comm = std::make_unique<MockMasterCommunicator>();
+  auto mock_comm = std::make_unique<MockChunkServerMasterCommunicator>();
 
   EXPECT_CALL(*mock_comm, SendHeartbeat(testing::_, testing::_, testing::_))
       .Times(1)
@@ -109,8 +83,8 @@ class ChunkServerWriteTest : public ::testing::Test {
 
     // 把假硬碟注入給 ChunkServer！完全不碰真實硬碟！
     chunk_server_ = std::make_unique<ChunkServer>(
-        std::make_unique<MockMasterCommunicator>(), "192.168.1.100:50051",
-        mock_fs_);
+        std::make_unique<MockChunkServerMasterCommunicator>(),
+        "192.168.1.100:50051", mock_fs_);
   }
 };
 
@@ -145,8 +119,8 @@ class ChunkServerReadTest : public ::testing::Test {
   void SetUp() override {
     mock_fs_ = std::make_shared<MockFileSystem>();
     chunk_server_ = std::make_unique<ChunkServer>(
-        std::make_unique<MockMasterCommunicator>(), "192.168.1.100:50051",
-        mock_fs_);
+        std::make_unique<MockChunkServerMasterCommunicator>(),
+        "192.168.1.100:50051", mock_fs_);
   }
 };
 

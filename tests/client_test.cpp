@@ -5,47 +5,10 @@
 #include <gtest/gtest.h>
 
 #include "logger.h"
+#include "mocks/mock_client_communicators.h"
 
 using ::testing::_;  // Wildcard matcher.
 using ::testing::Return;
-
-// 1. 全新的 Mock 轉接器 (取代舊的 Server 繼承)
-class MockClientMasterCommunicator : public ClientMasterCommunicator {
- public:
-  MOCK_METHOD(::grpc::Status, CreateFile,
-              (::grpc::ClientContext*, const ::gfs::CreateFileRequest&,
-               ::gfs::CreateFileReply*),
-              (override));
-
-  MOCK_METHOD(::grpc::Status, GetChunkLocation,
-              (::grpc::ClientContext*, const ::gfs::GetChunkLocationRequest&,
-               ::gfs::GetChunkLocationReply*),
-              (override));
-};
-
-// 1. 建立假通訊器
-class MockClientChunkServerCommunicator : public ClientChunkServerCommunicator {
- public:
-  MOCK_METHOD(grpc::Status, ReadChunk,
-              (const std::string&, grpc::ClientContext*,
-               const gfs::ReadChunkRequest&, gfs::ReadChunkReply*),
-              (override));
-
-  MOCK_METHOD(grpc::Status, WriteChunk,
-              (const std::string&, grpc::ClientContext*,
-               const gfs::WriteChunkRequest&, gfs::WriteChunkReply*),
-              (override));
-};
-
-// Fake ChunkServer Service
-class ClientMockChunkServerService : public gfs::ChunkServerService::Service {
- public:
-  MOCK_METHOD(::grpc::Status, ReadChunk,
-              (::grpc::ServerContext * context,
-               const ::gfs::ReadChunkRequest* request,
-               ::gfs::ReadChunkReply* response),
-              (override));
-};
 
 class ClientTest : public ::testing::Test {
  protected:

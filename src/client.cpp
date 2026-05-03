@@ -59,10 +59,6 @@ bool Client::CreateFile(const std::string& file_name) {
 bool Client::WriteChunk(const std::string& chunk_handle,
                         const std::string& chunkserver_ip, int offset,
                         const std::string& data) {
-  auto channel =
-      grpc::CreateChannel(chunkserver_ip, grpc::InsecureChannelCredentials());
-  auto chunk_stub = gfs::ChunkServerService::NewStub(channel);
-
   ::grpc::ClientContext context;
   gfs::WriteChunkRequest req;
   gfs::WriteChunkReply rep;
@@ -71,7 +67,8 @@ bool Client::WriteChunk(const std::string& chunk_handle,
   req.set_offset(offset);
   req.set_data(data);
 
-  ::grpc::Status status = chunk_stub->WriteChunk(&context, req, &rep);
+  ::grpc::Status status =
+      cs_comm_->WriteChunk(chunkserver_ip, &context, req, &rep);
 
   if (!status.ok()) {
     LOG_ERROR("[Client] RPC network communication failed! Error code: "
