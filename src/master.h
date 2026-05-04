@@ -14,13 +14,23 @@
 
 enum class ServerState { ALIVE, STALE, DEAD };
 
+struct LeaseInfo {
+  std::string primary;
+  std::vector<std::string> secondaries;
+  std::chrono::steady_clock::time_point expiration_time;
+};
+
 struct ChunkServerInfo {
   ServerState state;
   std::chrono::steady_clock::time_point last_heartbeat;
   // 之後還可以放 capacity, used_space 等等
 };
 
+class MasterServiceTest;  // forward declaration
+
 class Master : public gfs::MasterService::Service {
+  friend class ::MasterServiceTest;
+
  public:
   Master(bool run_background_threads = true);
   ~Master();
@@ -54,6 +64,8 @@ class Master : public gfs::MasterService::Service {
 
   std::atomic<uint64_t> next_chunk_handle_{1000};
   bool run_background_threads_;
+
+  std::unordered_map<std::string, LeaseInfo> chunk_leases_;
 };
 
 #endif  // GFS_LITE_MASTER_H_

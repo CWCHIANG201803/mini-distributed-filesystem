@@ -25,6 +25,24 @@ class MasterServiceTest : public ::testing::Test {
     request_.set_filename("/client/data.txt");
   }
 
+  void SetupDeadServersForChunk(const std::string& file_name,
+                                const std::string& chunk_handle) {
+    // 1. 把 chunk handle 塞給檔案
+    MetadataNode* node = master_.namespace_manager_.FindNode(file_name);
+    if (node) {
+      node->chunk_handles.push_back(chunk_handle);
+    }
+
+    // 2. 竄改副本名單
+    master_.chunk_handler_replica_map_[chunk_handle] = {
+        "192.168.1.101:50052", "192.168.1.102:50052", "192.168.1.103:50052"};
+
+    // 3. 假裝這三台機器都死了
+    master_.chunk_server_info_["192.168.1.101:50052"].state = ServerState::DEAD;
+    master_.chunk_server_info_["192.168.1.102:50052"].state = ServerState::DEAD;
+    master_.chunk_server_info_["192.168.1.103:50052"].state = ServerState::DEAD;
+  }
+
   // Helper function to simulate ChunkServers sending heartbeats
   void RegisterFakeChunkServers(int count) {
     for (int i = 1; i <= count; ++i) {
@@ -35,6 +53,14 @@ class MasterServiceTest : public ::testing::Test {
                                 ":50051");
       master_.SendHeartbeat(&hb_context, &hb_req, &hb_reply);
     }
+  }
+
+  void CreateFakeFile(const std::string& file_name) {
+    gfs::CreateFileRequest create_req;
+    create_req.set_filename(file_name);
+    gfs::CreateFileReply create_rep;
+    ::grpc::ServerContext create_context;
+    master_.CreateFile(&create_context, &create_req, &create_rep);
   }
 };
 
@@ -162,4 +188,94 @@ TEST_F(MasterServiceTest, GetChunkLocationFileNotFound) {
   EXPECT_FALSE(status.ok());
   // 建議在實作時回傳 NOT_FOUND，讓 Client 知道是檔案不存在
   EXPECT_EQ(status.error_code(), grpc::StatusCode::NOT_FOUND);
+}
+
+TEST_F(MasterServiceTest, GetChunkLocation_GrantsNewLeaseSuccessfully) {
+  // [Arrange]
+  // 1. Register 3 alive ChunkServers via Heartbeat
+  RegisterFakeChunkServers(3);
+
+  // 2. Create a file (Assume it creates chunk index 0)
+  CreateFakeFile("/docs/lease_test.txt");
+
+  // [Act] Client requests chunk location for the first time
+  gfs::GetChunkLocationRequest req;
+  req.set_filename("/docs/lease_test.txt");
+  req.set_chunk_index(0);
+  gfs::GetChunkLocationReply rep;
+  ::grpc::ServerContext context;
+
+  ::grpc::Status status = master_.GetChunkLocation(&context, &req, &rep);
+
+  // [Assert]
+  EXPECT_TRUE(status.ok());
+  EXPECT_FALSE(rep.chunk_handle().empty());
+
+  // Verify Lease Assignment
+  EXPECT_FALSE(rep.primary_location().empty());
+  EXPECT_EQ(rep.secondary_locations_size(),
+            2);  // Should have exactly 2 secondaries
+
+  // Ensure primary is not inside the secondaries list
+  for (const auto& secondary : rep.secondary_locations()) {
+    EXPECT_NE(rep.primary_location(), secondary);
+  }
+}
+
+TEST_F(MasterServiceTest, GetChunkLocation_ReusesExistingLease) {
+  // [Arrange] Setup is similar to the first test
+  // (Assume file is created and chunk is on 3 alive servers...)
+
+  // [Arrange]
+  // 1. Register 3 alive ChunkServers via Heartbeat
+  RegisterFakeChunkServers(3);
+
+  // 2. Create a file (Assume it creates chunk index 0)
+  CreateFakeFile("/docs/lease_test.txt");
+
+  gfs::GetChunkLocationRequest req;
+  req.set_filename("/docs/lease_test.txt");
+  req.set_chunk_index(0);
+
+  // Call it the FIRST time
+  gfs::GetChunkLocationReply rep1;
+  ::grpc::ServerContext context1;
+  master_.GetChunkLocation(&context1, &req, &rep1);
+  std::string first_primary = rep1.primary_location();
+
+  // [Act] Call it a SECOND time immediately (well within 60 seconds)
+  gfs::GetChunkLocationReply rep2;
+  ::grpc::ServerContext context2;
+  ::grpc::Status status = master_.GetChunkLocation(&context2, &req, &rep2);
+
+  // [Assert] The master MUST return the exact same primary and secondaries
+  EXPECT_TRUE(status.ok());
+  EXPECT_EQ(rep2.primary_location(), first_primary);
+  EXPECT_EQ(rep2.secondary_locations_size(), rep1.secondary_locations_size());
+}
+
+TEST_F(MasterServiceTest, GetChunkLocation_FailsWhenAllServersDead) {
+  // [Arrange]
+  // File exists, BUT we simulate that NO chunk servers have sent heartbeats
+  // recently, so their states are NOT 'ALIVE'.
+
+  // (Assume file "/docs/dead_test.txt" is created, but servers are dead)
+  CreateFakeFile("/docs/dead_test.txt");
+
+  // padding node for fake chunk
+  SetupDeadServersForChunk("/docs/dead_test.txt", "chunk-dead-999");
+
+  gfs::GetChunkLocationRequest req;
+  req.set_filename("/docs/dead_test.txt");
+  req.set_chunk_index(0);
+  gfs::GetChunkLocationReply rep;
+  ::grpc::ServerContext context;
+
+  // [Act]
+  ::grpc::Status status = master_.GetChunkLocation(&context, &req, &rep);
+
+  // [Assert] Should return UNAVAILABLE
+  EXPECT_FALSE(status.ok());
+  EXPECT_EQ(status.error_code(), ::grpc::StatusCode::UNAVAILABLE);
+  EXPECT_EQ(status.error_message(), "There is no server alive");
 }
