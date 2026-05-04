@@ -4,7 +4,7 @@
 
 #include "logger.h"
 
-Master::Master(bool run_background_threads)
+mini_fs::Master::Master(bool run_background_threads)
     : run_background_threads_(run_background_threads) {
   // LOG_INFO("init the master" );
   root_ = std::make_unique<MetadataNode>();
@@ -13,19 +13,19 @@ Master::Master(bool run_background_threads)
   if (run_background_threads_) {
     // 這裡會產生一個新的 thread 物件，並透過 Move Assignment 塞給
     // sweeper_thread_
-    sweeper_thread_ = std::thread(&Master::SweeperLoop, this);
+    sweeper_thread_ = std::thread(&mini_fs::Master::SweeperLoop, this);
     LOG_INFO("[Master] Background sweeper thread started.");
   }
 }
 
-Master::~Master() {
+mini_fs::Master::~Master() {
   is_running_ = false;
   if (sweeper_thread_.joinable()) {
     sweeper_thread_.join();
   }
 }
 
-void Master::SweeperLoop() {
+void mini_fs::Master::SweeperLoop() {
   while (is_running_) {
     std::this_thread::sleep_for(std::chrono::seconds(2));
     {
@@ -57,9 +57,9 @@ void Master::SweeperLoop() {
   }
 }
 
-::grpc::Status Master::SendHeartbeat(::grpc::ServerContext* context,
-                                     const ::gfs::HeartbeatRequest* request,
-                                     ::gfs::HeartbeatReply* response) {
+::grpc::Status mini_fs::Master::SendHeartbeat(
+    ::grpc::ServerContext* context, const ::gfs::HeartbeatRequest* request,
+    ::gfs::HeartbeatReply* response) {
   std::unique_lock<std::shared_mutex> lock(mtx_);
   LOG_INFO("[Master] Received heartbeat from: " << request->chunkserver_id());
 
@@ -73,9 +73,9 @@ void Master::SweeperLoop() {
   return ::grpc::Status::OK;
 }
 
-::grpc::Status Master::CreateFile(grpc::ServerContext* context,
-                                  const gfs::CreateFileRequest* request,
-                                  gfs::CreateFileReply* response) {
+::grpc::Status mini_fs::Master::CreateFile(
+    grpc::ServerContext* context, const gfs::CreateFileRequest* request,
+    gfs::CreateFileReply* response) {
   std::string file_name = request->filename();
   int32_t chunk_index = request->chunkindex();
 
@@ -135,7 +135,7 @@ void Master::SweeperLoop() {
   return ::grpc::Status::OK;
 }
 
-::grpc::Status Master::GetChunkLocation(
+::grpc::Status mini_fs::Master::GetChunkLocation(
     ::grpc::ServerContext* context,
     const ::gfs::GetChunkLocationRequest* request,
     ::gfs::GetChunkLocationReply* response) {

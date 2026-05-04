@@ -18,7 +18,7 @@ class GfsIntegrationTest : public ::testing::Test {
  protected:
   // Store pointers to servers and services, ensuring they remain alive during
   // tests
-  std::unique_ptr<Master> master_service_;
+  std::unique_ptr<mini_fs::Master> master_service_;
   std::unique_ptr<grpc::Server> master_server_;
 
   std::vector<std::unique_ptr<ChunkServer>> chunk_services_;
@@ -30,7 +30,7 @@ class GfsIntegrationTest : public ::testing::Test {
     LOG_INFO("=== [Integration Test] Start the cluster ===");
 
     // 1. Start Master (corresponding to your RunMaster, but don't call Wait)
-    master_service_ = std::make_unique<Master>();
+    master_service_ = std::make_unique<mini_fs::Master>();
     grpc::ServerBuilder master_builder;
     master_builder.AddListeningPort("127.0.0.1:50051",
                                     grpc::InsecureServerCredentials());

@@ -10,7 +10,7 @@ class MasterServiceTest : public ::testing::Test {
  protected:
   // Variables here will be freshly instantiated before each TEST_F runs,
   // ensuring complete isolation between test cases.
-  Master master_;
+  mini_fs::Master master_;
   grpc::ServerContext context_;
   gfs::CreateFileRequest request_;
   gfs::CreateFileReply reply_;

@@ -19,7 +19,7 @@ int main(int argc, char* argv[]) {
   }
 
   // 3. Instantiate our Master service
-  Master master_service;
+  mini_fs::Master master_service;
 
   // 4. Use grpc::ServerBuilder to set up the service
   grpc::ServerBuilder builder;

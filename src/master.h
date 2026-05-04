@@ -28,6 +28,7 @@ struct ChunkServerInfo {
 
 class MasterServiceTest;  // forward declaration
 
+namespace mini_fs {
 class Master : public gfs::MasterService::Service {
   friend class ::MasterServiceTest;
 
@@ -67,5 +68,6 @@ class Master : public gfs::MasterService::Service {
 
   std::unordered_map<std::string, LeaseInfo> chunk_leases_;
 };
+}  // namespace mini_fs
 
 #endif  // GFS_LITE_MASTER_H_

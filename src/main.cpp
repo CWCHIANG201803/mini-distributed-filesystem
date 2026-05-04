@@ -14,7 +14,7 @@
 
 void RunMaster() {
   std::string server_address("127.0.0.1:50051");  // Master listens on 50051.
-  Master master_service;
+  mini_fs::Master master_service;
 
   grpc::ServerBuilder builder;
   builder.AddListeningPort(server_address, grpc::InsecureServerCredentials());
