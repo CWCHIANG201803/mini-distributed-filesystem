@@ -32,7 +32,7 @@ void RunChunkServer(const std::string& my_address) {
   auto channel = grpc::CreateChannel("127.0.0.1:50051",
                                      grpc::InsecureChannelCredentials());
   auto real_fs = std::make_shared<LocalFileSystem>();
-  ChunkServer chunk_server(
+  mini_fs::ChunkServer chunk_server(
       std::make_unique<GrpcChunkServerMasterCommunicator>(channel), my_address,
       real_fs);
 

@@ -21,7 +21,7 @@ class GfsIntegrationTest : public ::testing::Test {
   std::unique_ptr<mini_fs::Master> master_service_;
   std::unique_ptr<grpc::Server> master_server_;
 
-  std::vector<std::unique_ptr<ChunkServer>> chunk_services_;
+  std::vector<std::unique_ptr<mini_fs::ChunkServer>> chunk_services_;
   std::vector<std::unique_ptr<grpc::Server>> chunk_servers_;
   std::vector<std::thread> heartbeat_threads_;
 
@@ -45,7 +45,7 @@ class GfsIntegrationTest : public ::testing::Test {
                                          grpc::InsecureChannelCredentials());
       auto real_fs = std::make_shared<LocalFileSystem>();
 
-      auto cs_service = std::make_unique<ChunkServer>(
+      auto cs_service = std::make_unique<mini_fs::ChunkServer>(
           std::make_unique<GrpcChunkServerMasterCommunicator>(channel), address,
           real_fs);
 

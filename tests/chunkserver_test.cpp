@@ -21,7 +21,7 @@ using ::testing::SetArgReferee;
 // ===================================================================
 class ChunkServerTest : public ::testing::Test {
  protected:
-  std::unique_ptr<ChunkServer> chunk_server_;
+  std::unique_ptr<mini_fs::ChunkServer> chunk_server_;
 
   void SetUp() override { Logger::enable_info = false; }
 };
@@ -50,8 +50,8 @@ TEST_F(ChunkServerTest, SendHeartbeatSuccessfully) {
         return ::grpc::Status::OK;
       });
 
-  chunk_server_ = std::make_unique<ChunkServer>(std::move(mock_comm),
-                                                "192.168.1.100:50051", nullptr);
+  chunk_server_ = std::make_unique<mini_fs::ChunkServer>(
+      std::move(mock_comm), "192.168.1.100:50051", nullptr);
 
   // [Act: start run the target]
   bool result = chunk_server_->SendHeartbeatOnce();
@@ -76,13 +76,13 @@ class MockFileSystem : public IFileSystem {
 class ChunkServerWriteTest : public ::testing::Test {
  protected:
   std::shared_ptr<MockFileSystem> mock_fs_;
-  std::unique_ptr<ChunkServer> chunk_server_;
+  std::unique_ptr<mini_fs::ChunkServer> chunk_server_;
 
   void SetUp() override {
     mock_fs_ = std::make_shared<MockFileSystem>();
 
     // 把假硬碟注入給 ChunkServer！完全不碰真實硬碟！
-    chunk_server_ = std::make_unique<ChunkServer>(
+    chunk_server_ = std::make_unique<mini_fs::ChunkServer>(
         std::make_unique<MockChunkServerMasterCommunicator>(),
         "192.168.1.100:50051", mock_fs_);
   }
@@ -115,10 +115,10 @@ TEST_F(ChunkServerWriteTest, WriteNewChunkSuccessfully) {
 class ChunkServerReadTest : public ::testing::Test {
  protected:
   std::shared_ptr<MockFileSystem> mock_fs_;
-  std::unique_ptr<ChunkServer> chunk_server_;
+  std::unique_ptr<mini_fs::ChunkServer> chunk_server_;
   void SetUp() override {
     mock_fs_ = std::make_shared<MockFileSystem>();
-    chunk_server_ = std::make_unique<ChunkServer>(
+    chunk_server_ = std::make_unique<mini_fs::ChunkServer>(
         std::make_unique<MockChunkServerMasterCommunicator>(),
         "192.168.1.100:50051", mock_fs_);
   }

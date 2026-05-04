@@ -5,7 +5,7 @@
 
 #include "logger.h"
 
-ChunkServer::ChunkServer(
+mini_fs::ChunkServer::ChunkServer(
     std::unique_ptr<ChunkServerMasterCommunicator> master_comm,
     const std::string& server_address, std::shared_ptr<IFileSystem> fs)
     : master_comm_(std::move(master_comm)),
@@ -14,7 +14,7 @@ ChunkServer::ChunkServer(
   LOG_INFO("[ChunkServer] Init the chunk server " << server_address_);
 }
 
-bool ChunkServer::SendHeartbeatOnce() {
+bool mini_fs::ChunkServer::SendHeartbeatOnce() {
   ::grpc::ClientContext context;
   gfs::HeartbeatRequest req;
   req.set_chunkserver_id(server_address_);
@@ -28,7 +28,7 @@ bool ChunkServer::SendHeartbeatOnce() {
   return rep.success();
 }
 
-void ChunkServer::Start() {
+void mini_fs::ChunkServer::Start() {
   LOG_INFO("[ChunkServer] the server " << server_address_
                                        << " run start to send heartbeat msg!");
   while (is_running_) {
@@ -37,9 +37,9 @@ void ChunkServer::Start() {
   }
 }
 
-::grpc::Status ChunkServer::WriteChunk(::grpc::ServerContext* context,
-                                       const ::gfs::WriteChunkRequest* request,
-                                       ::gfs::WriteChunkReply* response) {
+::grpc::Status mini_fs::ChunkServer::WriteChunk(
+    ::grpc::ServerContext* context, const ::gfs::WriteChunkRequest* request,
+    ::gfs::WriteChunkReply* response) {
   // Compose file path
   std::string file_path = "/tmp/gfs_chunks/" + request->chunk_handle();
 
@@ -53,9 +53,9 @@ void ChunkServer::Start() {
   return ::grpc::Status::OK;
 }
 
-::grpc::Status ChunkServer::ReadChunk(::grpc::ServerContext* context,
-                                      const ::gfs::ReadChunkRequest* request,
-                                      ::gfs::ReadChunkReply* response) {
+::grpc::Status mini_fs::ChunkServer::ReadChunk(
+    ::grpc::ServerContext* context, const ::gfs::ReadChunkRequest* request,
+    ::gfs::ReadChunkReply* response) {
   std::string file_path = "/tmp/gfs_chunks/" + request->chunk_handle();
   std::string out_data;
   bool success = fs_->ReadChunkData(request->chunk_handle(), request->offset(),

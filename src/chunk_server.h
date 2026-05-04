@@ -36,6 +36,8 @@ class GrpcChunkServerMasterCommunicator : public ChunkServerMasterCommunicator {
   std::unique_ptr<gfs::MasterService::Stub> stub_;
 };
 
+namespace mini_fs {
+
 class ChunkServer : public gfs::ChunkServerService::Service {
  public:
   ChunkServer(std::unique_ptr<ChunkServerMasterCommunicator> master_comm,
@@ -58,5 +60,7 @@ class ChunkServer : public gfs::ChunkServerService::Service {
   std::shared_ptr<IFileSystem> fs_;
   std::unique_ptr<ChunkServerMasterCommunicator> master_comm_;
 };
+
+}  // namespace mini_fs
 
 #endif  // GFS_LITE_CHUNK_SERVER_H_

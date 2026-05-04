@@ -25,7 +25,7 @@ int main(int argc, char* argv[]) {
   auto real_fs = std::make_shared<LocalFileSystem>();
   auto channel =
       grpc::CreateChannel(master_addr, grpc::InsecureChannelCredentials());
-  ChunkServer chunk_server(
+  mini_fs::ChunkServer chunk_server(
       std::make_unique<GrpcChunkServerMasterCommunicator>(channel), my_addr,
       real_fs);
 
