@@ -10,13 +10,14 @@
 class MockClientMasterCommunicator : public ClientMasterCommunicator {
  public:
   MOCK_METHOD(::grpc::Status, CreateFile,
-              (::grpc::ClientContext*, const ::gfs::CreateFileRequest&,
-               ::gfs::CreateFileReply*),
+              (::grpc::ClientContext*, const ::mini_fs::CreateFileRequest&,
+               ::mini_fs::CreateFileReply*),
               (override));
 
   MOCK_METHOD(::grpc::Status, GetChunkLocation,
-              (::grpc::ClientContext*, const ::gfs::GetChunkLocationRequest&,
-               ::gfs::GetChunkLocationReply*),
+              (::grpc::ClientContext*,
+               const ::mini_fs::GetChunkLocationRequest&,
+               ::mini_fs::GetChunkLocationReply*),
               (override));
 };
 
@@ -25,11 +26,11 @@ class MockClientChunkServerCommunicator : public ClientChunkServerCommunicator {
  public:
   MOCK_METHOD(grpc::Status, ReadChunk,
               (const std::string&, grpc::ClientContext*,
-               const gfs::ReadChunkRequest&, gfs::ReadChunkReply*),
+               const mini_fs::ReadChunkRequest&, mini_fs::ReadChunkReply*),
               (override));
 
   MOCK_METHOD(grpc::Status, WriteChunk,
               (const std::string&, grpc::ClientContext*,
-               const gfs::WriteChunkRequest&, gfs::WriteChunkReply*),
+               const mini_fs::WriteChunkRequest&, mini_fs::WriteChunkReply*),
               (override));
 };

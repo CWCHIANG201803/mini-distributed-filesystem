@@ -16,10 +16,10 @@ mini_fs::ChunkServer::ChunkServer(
 
 bool mini_fs::ChunkServer::SendHeartbeatOnce() {
   ::grpc::ClientContext context;
-  gfs::HeartbeatRequest req;
+  mini_fs::HeartbeatRequest req;
   req.set_chunkserver_id(server_address_);
 
-  gfs::HeartbeatReply rep;
+  mini_fs::HeartbeatReply rep;
   ::grpc::Status status = master_comm_->SendHeartbeat(&context, req, &rep);
   if (!status.ok()) {
     LOG_INFO("fail to connect to the master! Retrying in 5s...");
@@ -38,8 +38,8 @@ void mini_fs::ChunkServer::Start() {
 }
 
 ::grpc::Status mini_fs::ChunkServer::WriteChunk(
-    ::grpc::ServerContext* context, const ::gfs::WriteChunkRequest* request,
-    ::gfs::WriteChunkReply* response) {
+    ::grpc::ServerContext* context, const ::mini_fs::WriteChunkRequest* request,
+    ::mini_fs::WriteChunkReply* response) {
   // Compose file path
   std::string file_path = "/tmp/gfs_chunks/" + request->chunk_handle();
 
@@ -54,8 +54,8 @@ void mini_fs::ChunkServer::Start() {
 }
 
 ::grpc::Status mini_fs::ChunkServer::ReadChunk(
-    ::grpc::ServerContext* context, const ::gfs::ReadChunkRequest* request,
-    ::gfs::ReadChunkReply* response) {
+    ::grpc::ServerContext* context, const ::mini_fs::ReadChunkRequest* request,
+    ::mini_fs::ReadChunkReply* response) {
   std::string file_path = "/tmp/gfs_chunks/" + request->chunk_handle();
   std::string out_data;
   bool success = fs_->ReadChunkData(request->chunk_handle(), request->offset(),

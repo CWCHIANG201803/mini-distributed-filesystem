@@ -17,32 +17,32 @@ class ClientChunkServerCommunicator {
   // 注意：我們把 chunkserver_ip 當作第一個參數傳進來！
   virtual grpc::Status ReadChunk(const std::string& chunkserver_ip,
                                  grpc::ClientContext* context,
-                                 const gfs::ReadChunkRequest& request,
-                                 gfs::ReadChunkReply* reply) = 0;
+                                 const mini_fs::ReadChunkRequest& request,
+                                 mini_fs::ReadChunkReply* reply) = 0;
 
   virtual grpc::Status WriteChunk(const std::string& chunkserver_ip,
                                   grpc::ClientContext* context,
-                                  const gfs::WriteChunkRequest& request,
-                                  gfs::WriteChunkReply* reply) = 0;
+                                  const mini_fs::WriteChunkRequest& request,
+                                  mini_fs::WriteChunkReply* reply) = 0;
 };
 
 // 2. 正式環境用的真實實作
 class GrpcClientChunkServerCommunicator : public ClientChunkServerCommunicator {
  public:
   grpc::Status ReadChunk(const std::string& ip, grpc::ClientContext* context,
-                         const gfs::ReadChunkRequest& request,
-                         gfs::ReadChunkReply* reply) override {
+                         const mini_fs::ReadChunkRequest& request,
+                         mini_fs::ReadChunkReply* reply) override {
     // 收到 IP 後，當場建立 Channel 和 Stub
     auto channel = grpc::CreateChannel(ip, grpc::InsecureChannelCredentials());
-    auto stub = gfs::ChunkServerService::NewStub(channel);
+    auto stub = mini_fs::ChunkServerService::NewStub(channel);
     return stub->ReadChunk(context, request, reply);
   }
 
   grpc::Status WriteChunk(const std::string& ip, grpc::ClientContext* context,
-                          const gfs::WriteChunkRequest& request,
-                          gfs::WriteChunkReply* reply) override {
+                          const mini_fs::WriteChunkRequest& request,
+                          mini_fs::WriteChunkReply* reply) override {
     auto channel = grpc::CreateChannel(ip, grpc::InsecureChannelCredentials());
-    auto stub = gfs::ChunkServerService::NewStub(channel);
+    auto stub = mini_fs::ChunkServerService::NewStub(channel);
     return stub->WriteChunk(context, request, reply);
   }
 };
@@ -52,34 +52,36 @@ class ClientMasterCommunicator {
   virtual ~ClientMasterCommunicator() = default;
 
   virtual grpc::Status CreateFile(grpc::ClientContext* context,
-                                  const gfs::CreateFileRequest& request,
-                                  gfs::CreateFileReply* reply) = 0;
+                                  const mini_fs::CreateFileRequest& request,
+                                  mini_fs::CreateFileReply* reply) = 0;
 
   virtual grpc::Status GetChunkLocation(
-      grpc::ClientContext* context, const gfs::GetChunkLocationRequest& request,
-      gfs::GetChunkLocationReply* reply) = 0;
+      grpc::ClientContext* context,
+      const mini_fs::GetChunkLocationRequest& request,
+      mini_fs::GetChunkLocationReply* reply) = 0;
 };
 
 // 這是正式上線用的真實 gRPC 轉接器
 class GrpcClientMasterCommunicator : public ClientMasterCommunicator {
  public:
   explicit GrpcClientMasterCommunicator(std::shared_ptr<grpc::Channel> channel)
-      : stub_(gfs::MasterService::NewStub(channel)) {}
+      : stub_(mini_fs::MasterService::NewStub(channel)) {}
 
   grpc::Status CreateFile(grpc::ClientContext* context,
-                          const gfs::CreateFileRequest& request,
-                          gfs::CreateFileReply* reply) override {
+                          const mini_fs::CreateFileRequest& request,
+                          mini_fs::CreateFileReply* reply) override {
     return stub_->CreateFile(context, request, reply);
   }
 
-  grpc::Status GetChunkLocation(grpc::ClientContext* context,
-                                const gfs::GetChunkLocationRequest& request,
-                                gfs::GetChunkLocationReply* reply) override {
+  grpc::Status GetChunkLocation(
+      grpc::ClientContext* context,
+      const mini_fs::GetChunkLocationRequest& request,
+      mini_fs::GetChunkLocationReply* reply) override {
     return stub_->GetChunkLocation(context, request, reply);
   }
 
  private:
-  std::unique_ptr<gfs::MasterService::Stub> stub_;
+  std::unique_ptr<mini_fs::MasterService::Stub> stub_;
 };
 
 namespace mini_fs {
@@ -120,7 +122,7 @@ class Client {
                                 int length, std::string& out_data);
 
  private:
-  // std::unique_ptr<gfs::MasterService::Stub> stub_;
+  // std::unique_ptr<mini_fs::MasterService::Stub> stub_;
   std::unique_ptr<ClientMasterCommunicator> master_comm_;
   std::unique_ptr<ClientChunkServerCommunicator> cs_comm_;
   std::string client_address_;

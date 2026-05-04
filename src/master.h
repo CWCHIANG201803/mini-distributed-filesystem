@@ -29,22 +29,22 @@ struct ChunkServerInfo {
 class MasterServiceTest;  // forward declaration
 
 namespace mini_fs {
-class Master : public gfs::MasterService::Service {
+class Master : public mini_fs::MasterService::Service {
   friend class ::MasterServiceTest;
 
  public:
   Master(bool run_background_threads = true);
   ~Master();
   ::grpc::Status SendHeartbeat(::grpc::ServerContext* context,
-                               const ::gfs::HeartbeatRequest* request,
-                               ::gfs::HeartbeatReply* response) override;
+                               const ::mini_fs::HeartbeatRequest* request,
+                               ::mini_fs::HeartbeatReply* response) override;
   ::grpc::Status CreateFile(grpc::ServerContext* context,
-                            const gfs::CreateFileRequest* request,
-                            gfs::CreateFileReply* response) override;
+                            const mini_fs::CreateFileRequest* request,
+                            mini_fs::CreateFileReply* response) override;
   ::grpc::Status GetChunkLocation(
       ::grpc::ServerContext* context,
-      const ::gfs::GetChunkLocationRequest* request,
-      ::gfs::GetChunkLocationReply* response) override;
+      const ::mini_fs::GetChunkLocationRequest* request,
+      ::mini_fs::GetChunkLocationReply* response) override;
 
  private:
   std::unordered_map<std::string, ChunkServerInfo> chunk_server_info_;

@@ -37,9 +37,9 @@ TEST_F(ChunkServerTest, SendHeartbeatSuccessfully) {
   EXPECT_CALL(*mock_comm, SendHeartbeat(testing::_, testing::_, testing::_))
       .Times(1)
       .WillOnce([](::grpc::ClientContext* context,  // 🌟 改成 ClientContext
-                   const ::gfs::HeartbeatRequest&
+                   const ::mini_fs::HeartbeatRequest&
                        request,  // 🌟 這裡通常是傳參考 (Reference)
-                   ::gfs::HeartbeatReply* response) {
+                   ::mini_fs::HeartbeatReply* response) {
         // Verify if ChunkServer obediently sends its own ID over
         // 注意：因為現在 request 是參考，所以要用 . 而不是 ->
         EXPECT_EQ(request.chunkserver_id(), "192.168.1.100:50051");
@@ -97,11 +97,11 @@ TEST_F(ChunkServerWriteTest, WriteNewChunkSuccessfully) {
       .WillOnce(testing::Return(true));  // 假裝寫入成功
 
   ::grpc::ServerContext context;
-  gfs::WriteChunkRequest req;
+  mini_fs::WriteChunkRequest req;
   req.set_chunk_handle("chunk-1001");
   req.set_offset(0);
   req.set_data("Hello GFS!");
-  gfs::WriteChunkReply rep;
+  mini_fs::WriteChunkReply rep;
 
   // [Act] 呼叫 ChunkServer
   ::grpc::Status status = chunk_server_->WriteChunk(&context, &req, &rep);
@@ -129,11 +129,11 @@ TEST_F(ChunkServerWriteTest, ReadChunkSuccess) {
   EXPECT_CALL(*mock_fs_, ReadChunkData("chunk-1001", 0, 100, _))
       .WillOnce(DoAll(SetArgReferee<3>("FakeDataFromMock"), Return(true)));
 
-  gfs::ReadChunkRequest req;
+  mini_fs::ReadChunkRequest req;
   req.set_chunk_handle("chunk-1001");
   req.set_offset(0);
   req.set_length(100);
-  gfs::ReadChunkReply reply;
+  mini_fs::ReadChunkReply reply;
   grpc::ServerContext context;
 
   // Act

@@ -18,10 +18,10 @@ bool mini_fs::Client::CreateFile(const std::string& file_name) {
   int retries = 5;
   while (retries >= 0) {
     ::grpc::ClientContext context;
-    gfs::CreateFileRequest req;
+    mini_fs::CreateFileRequest req;
     req.set_filename(file_name);
 
-    gfs::CreateFileReply rep;
+    mini_fs::CreateFileReply rep;
     ::grpc::Status status = master_comm_->CreateFile(&context, req, &rep);
 
     // 1. First check if "network/RPC communication" succeeded.
@@ -60,8 +60,8 @@ bool mini_fs::Client::WriteChunk(const std::string& chunk_handle,
                                  const std::string& chunkserver_ip, int offset,
                                  const std::string& data) {
   ::grpc::ClientContext context;
-  gfs::WriteChunkRequest req;
-  gfs::WriteChunkReply rep;
+  mini_fs::WriteChunkRequest req;
+  mini_fs::WriteChunkReply rep;
 
   req.set_chunk_handle(chunk_handle);
   req.set_offset(offset);
@@ -93,10 +93,10 @@ bool mini_fs::Client::GetChunkLocationFromMaster(
   // The client will do grpc to get data from the master
 
   ::grpc::ClientContext context;
-  gfs::GetChunkLocationRequest req;
+  mini_fs::GetChunkLocationRequest req;
   req.set_filename(filename);
   req.set_chunk_index(chunk_index);
-  gfs::GetChunkLocationReply rep;
+  mini_fs::GetChunkLocationReply rep;
 
   ::grpc::Status status = master_comm_->GetChunkLocation(&context, req, &rep);
   if (!status.ok()) {
@@ -123,12 +123,12 @@ bool mini_fs::Client::FetchDataFromChunkServer(
     const std::string& chunkserver_ip, const std::string& handle, int offset,
     int length, std::string& out_data) {
   ::grpc::ClientContext context;
-  gfs::ReadChunkRequest req;
+  mini_fs::ReadChunkRequest req;
   req.set_chunk_handle(handle);
   req.set_offset(offset);
   req.set_length(length);
 
-  gfs::ReadChunkReply rep;
+  mini_fs::ReadChunkReply rep;
   ::grpc::Status status =
       cs_comm_->ReadChunk(chunkserver_ip, &context, req, &rep);
   if (!status.ok()) {

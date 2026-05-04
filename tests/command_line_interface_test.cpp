@@ -69,8 +69,8 @@ TEST_F(CommandLineInterfaceTest, CommandWrite_ValidInput) {
   EXPECT_CALL(*mock_master,
               GetChunkLocation(testing::_, testing::_, testing::_))
       .WillOnce([](::grpc::ClientContext*,
-                   const ::gfs::GetChunkLocationRequest&,
-                   ::gfs::GetChunkLocationReply* response) {
+                   const ::mini_fs::GetChunkLocationRequest&,
+                   ::mini_fs::GetChunkLocationReply* response) {
         response->set_chunk_handle("mock-chunk-999");
         response->set_primary_location("192.168.1.100:50052");  // 給一個假的 IP
         response->add_secondary_locations(
@@ -86,8 +86,8 @@ TEST_F(CommandLineInterfaceTest, CommandWrite_ValidInput) {
   EXPECT_CALL(*mock_cs, WriteChunk("192.168.1.100:50052", testing::_,
                                    testing::_, testing::_))
       .WillOnce([](const std::string&, ::grpc::ClientContext*,
-                   const ::gfs::WriteChunkRequest& req,
-                   ::gfs::WriteChunkReply* response) {
+                   const ::mini_fs::WriteChunkRequest& req,
+                   ::mini_fs::WriteChunkReply* response) {
         // 驗證 CLI 有沒有乖乖把資料送過來
         EXPECT_EQ(req.data(), "Hello World!");
 

@@ -25,8 +25,8 @@ TEST_F(ClientTest, CreateFileSuccessfullyOnce) {
   EXPECT_CALL(*mock_master_comm, CreateFile(_, _, _))
       .Times(1)
       .WillOnce([](::grpc::ClientContext* context,
-                   const ::gfs::CreateFileRequest& request,
-                   ::gfs::CreateFileReply* response) {
+                   const ::mini_fs::CreateFileRequest& request,
+                   ::mini_fs::CreateFileReply* response) {
         EXPECT_EQ(request.filename(), "/a/b/c.txt");
 
         response->set_chunk_handle("chunk-1001");
@@ -56,22 +56,22 @@ TEST_F(ClientTest, CreateFileFailTwiceSuccessLast) {
   EXPECT_CALL(*mock_comm, CreateFile(_, _, _))
       .Times(3)
       .WillOnce([](::grpc::ClientContext* context,
-                   const ::gfs::CreateFileRequest& request,
-                   ::gfs::CreateFileReply* response) {
+                   const ::mini_fs::CreateFileRequest& request,
+                   ::mini_fs::CreateFileReply* response) {
         // 1st call: Mock insufficient chunk servers.
         response->set_success(false);
         return ::grpc::Status::OK;
       })
       .WillOnce([](::grpc::ClientContext* context,
-                   const ::gfs::CreateFileRequest& request,
-                   ::gfs::CreateFileReply* response) {
+                   const ::mini_fs::CreateFileRequest& request,
+                   ::mini_fs::CreateFileReply* response) {
         // 2nd call: Still insufficient chunk servers.
         response->set_success(false);
         return ::grpc::Status::OK;
       })
       .WillOnce([](::grpc::ClientContext* context,
-                   const ::gfs::CreateFileRequest& request,
-                   ::gfs::CreateFileReply* response) {
+                   const ::mini_fs::CreateFileRequest& request,
+                   ::mini_fs::CreateFileReply* response) {
         // 3rd call: Success with enough chunk servers.
         response->set_chunk_handle("chunk-1000");
         response->add_replica_locations("192.168.0.101:50051");
@@ -92,8 +92,8 @@ TEST_F(ClientTest, UnableCreateFile) {
   EXPECT_CALL(*mock_comm, CreateFile(_, _, _))
       .Times(6)  // Expect client to call 6 times (3 retries + initial call).
       .WillRepeatedly([](::grpc::ClientContext* context,
-                         const ::gfs::CreateFileRequest& request,
-                         ::gfs::CreateFileReply* response) {
+                         const ::mini_fs::CreateFileRequest& request,
+                         ::mini_fs::CreateFileReply* response) {
         // Simulate master saying machines are not enough (insufficient
         // resources).
         response->set_success(false);
@@ -113,8 +113,8 @@ TEST_F(ClientTest, GetChunkLocationSuccess_ReturnsHandleAndLocations) {
   EXPECT_CALL(*mock_comm, GetChunkLocation(testing::_, testing::_, testing::_))
       .Times(1)
       .WillOnce([](::grpc::ClientContext* context,
-                   const ::gfs::GetChunkLocationRequest& request,
-                   ::gfs::GetChunkLocationReply* response) {
+                   const ::mini_fs::GetChunkLocationRequest& request,
+                   ::mini_fs::GetChunkLocationReply* response) {
         // Verify if the Client sends the correct request
         EXPECT_EQ(request.filename(), "/test_read.txt");
         EXPECT_EQ(request.chunk_index(), 0);
@@ -170,8 +170,8 @@ TEST_F(ClientToChunkServerTest, FetchDataSuccess_ReturnsData) {
   EXPECT_CALL(*mock_cs_comm, ReadChunk("192.168.1.100:50052", _, _, _))
       .Times(1)
       .WillOnce([](const std::string& ip, ::grpc::ClientContext* context,
-                   const ::gfs::ReadChunkRequest& request,
-                   ::gfs::ReadChunkReply* response) {
+                   const ::mini_fs::ReadChunkRequest& request,
+                   ::mini_fs::ReadChunkReply* response) {
         // 驗證 Client 有沒有傳對參數
         EXPECT_EQ(request.chunk_handle(), "chunk-999");
         EXPECT_EQ(request.offset(), 0);

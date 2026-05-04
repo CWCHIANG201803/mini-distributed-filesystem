@@ -58,8 +58,8 @@ void mini_fs::Master::SweeperLoop() {
 }
 
 ::grpc::Status mini_fs::Master::SendHeartbeat(
-    ::grpc::ServerContext* context, const ::gfs::HeartbeatRequest* request,
-    ::gfs::HeartbeatReply* response) {
+    ::grpc::ServerContext* context, const ::mini_fs::HeartbeatRequest* request,
+    ::mini_fs::HeartbeatReply* response) {
   std::unique_lock<std::shared_mutex> lock(mtx_);
   LOG_INFO("[Master] Received heartbeat from: " << request->chunkserver_id());
 
@@ -74,8 +74,8 @@ void mini_fs::Master::SweeperLoop() {
 }
 
 ::grpc::Status mini_fs::Master::CreateFile(
-    grpc::ServerContext* context, const gfs::CreateFileRequest* request,
-    gfs::CreateFileReply* response) {
+    grpc::ServerContext* context, const mini_fs::CreateFileRequest* request,
+    mini_fs::CreateFileReply* response) {
   std::string file_name = request->filename();
   int32_t chunk_index = request->chunkindex();
 
@@ -137,8 +137,8 @@ void mini_fs::Master::SweeperLoop() {
 
 ::grpc::Status mini_fs::Master::GetChunkLocation(
     ::grpc::ServerContext* context,
-    const ::gfs::GetChunkLocationRequest* request,
-    ::gfs::GetChunkLocationReply* response) {
+    const ::mini_fs::GetChunkLocationRequest* request,
+    ::mini_fs::GetChunkLocationReply* response) {
   {
     std::unique_lock<std::shared_mutex> lock(mtx_);
     std::string file_name = request->filename();

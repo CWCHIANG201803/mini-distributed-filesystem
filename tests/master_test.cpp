@@ -12,8 +12,8 @@ class MasterServiceTest : public ::testing::Test {
   // ensuring complete isolation between test cases.
   mini_fs::Master master_;
   grpc::ServerContext context_;
-  gfs::CreateFileRequest request_;
-  gfs::CreateFileReply reply_;
+  mini_fs::CreateFileRequest request_;
+  mini_fs::CreateFileReply reply_;
 
   // Use constructor to change state
   MasterServiceTest() : master_(false) {}
@@ -47,8 +47,8 @@ class MasterServiceTest : public ::testing::Test {
   void RegisterFakeChunkServers(int count) {
     for (int i = 1; i <= count; ++i) {
       grpc::ServerContext hb_context;
-      gfs::HeartbeatRequest hb_req;
-      gfs::HeartbeatReply hb_reply;
+      mini_fs::HeartbeatRequest hb_req;
+      mini_fs::HeartbeatReply hb_reply;
       hb_req.set_chunkserver_id("192.168.0." + std::to_string(100 + i) +
                                 ":50051");
       master_.SendHeartbeat(&hb_context, &hb_req, &hb_reply);
@@ -56,9 +56,9 @@ class MasterServiceTest : public ::testing::Test {
   }
 
   void CreateFakeFile(const std::string& file_name) {
-    gfs::CreateFileRequest create_req;
+    mini_fs::CreateFileRequest create_req;
     create_req.set_filename(file_name);
-    gfs::CreateFileReply create_rep;
+    mini_fs::CreateFileReply create_rep;
     ::grpc::ServerContext create_context;
     master_.CreateFile(&create_context, &create_req, &create_rep);
   }
@@ -105,7 +105,7 @@ TEST_F(MasterServiceTest, CreateFile_AllocatesUniqueChunkHandles) {
 
   // Act 2: Second creation requires fresh Context and Reply objects
   grpc::ServerContext context2;
-  gfs::CreateFileReply reply2;
+  mini_fs::CreateFileReply reply2;
   master_.CreateFile(&context2, &request_, &reply2);
 
   // Assert: Verify the atomic counter incremented correctly
@@ -117,8 +117,8 @@ TEST_F(MasterServiceTest, ProcessHeartbeatSuccessfully) {
   // Note: We use local variables here because the fixture's variables
   // are for CreateFile.
   grpc::ServerContext context;
-  gfs::HeartbeatRequest request;
-  gfs::HeartbeatReply reply;
+  mini_fs::HeartbeatRequest request;
+  mini_fs::HeartbeatReply reply;
 
   request.set_chunkserver_id("192.168.0.1:50051");
 
@@ -138,10 +138,10 @@ TEST_F(MasterServiceTest, GetChunkLocationSuccess) {
   // server should be enough!
   // 1. 為了讓 Master 能查到資料，你必須先在它的肚子裡塞點東西。
   // 最簡單的做法：直接呼叫 CreateFile 建立一個測試檔案。
-  gfs::CreateFileRequest create_req;
+  mini_fs::CreateFileRequest create_req;
   create_req.set_filename("/test_read.txt");
   create_req.set_chunkindex(0);
-  gfs::CreateFileReply create_reply;
+  mini_fs::CreateFileReply create_reply;
   grpc::ServerContext create_context;
   auto create_status =
       master_.CreateFile(&create_context, &create_req, &create_reply);
@@ -155,10 +155,10 @@ TEST_F(MasterServiceTest, GetChunkLocationSuccess) {
 
   // [Act]
   // 2. 現在來測試我們的目標：GetChunkLocation
-  gfs::GetChunkLocationRequest req;
+  mini_fs::GetChunkLocationRequest req;
   req.set_filename("/test_read.txt");
   req.set_chunk_index(0);
-  gfs::GetChunkLocationReply reply;
+  mini_fs::GetChunkLocationReply reply;
   grpc::ServerContext context;
 
   auto status = master_.GetChunkLocation(&context, &req, &reply);
@@ -175,10 +175,10 @@ TEST_F(MasterServiceTest, GetChunkLocationFileNotFound) {
   // 什麼都不做，Master 裡面現在是空的。
 
   // [Act]
-  gfs::GetChunkLocationRequest req;
+  mini_fs::GetChunkLocationRequest req;
   req.set_filename("/ghost_file.txt");  // 隨便問一個不存在的檔名
   req.set_chunk_index(0);
-  gfs::GetChunkLocationReply reply;
+  mini_fs::GetChunkLocationReply reply;
   grpc::ServerContext context;
 
   auto status = master_.GetChunkLocation(&context, &req, &reply);
@@ -199,10 +199,10 @@ TEST_F(MasterServiceTest, GetChunkLocation_GrantsNewLeaseSuccessfully) {
   CreateFakeFile("/docs/lease_test.txt");
 
   // [Act] Client requests chunk location for the first time
-  gfs::GetChunkLocationRequest req;
+  mini_fs::GetChunkLocationRequest req;
   req.set_filename("/docs/lease_test.txt");
   req.set_chunk_index(0);
-  gfs::GetChunkLocationReply rep;
+  mini_fs::GetChunkLocationReply rep;
   ::grpc::ServerContext context;
 
   ::grpc::Status status = master_.GetChunkLocation(&context, &req, &rep);
@@ -233,18 +233,18 @@ TEST_F(MasterServiceTest, GetChunkLocation_ReusesExistingLease) {
   // 2. Create a file (Assume it creates chunk index 0)
   CreateFakeFile("/docs/lease_test.txt");
 
-  gfs::GetChunkLocationRequest req;
+  mini_fs::GetChunkLocationRequest req;
   req.set_filename("/docs/lease_test.txt");
   req.set_chunk_index(0);
 
   // Call it the FIRST time
-  gfs::GetChunkLocationReply rep1;
+  mini_fs::GetChunkLocationReply rep1;
   ::grpc::ServerContext context1;
   master_.GetChunkLocation(&context1, &req, &rep1);
   std::string first_primary = rep1.primary_location();
 
   // [Act] Call it a SECOND time immediately (well within 60 seconds)
-  gfs::GetChunkLocationReply rep2;
+  mini_fs::GetChunkLocationReply rep2;
   ::grpc::ServerContext context2;
   ::grpc::Status status = master_.GetChunkLocation(&context2, &req, &rep2);
 
@@ -265,10 +265,10 @@ TEST_F(MasterServiceTest, GetChunkLocation_FailsWhenAllServersDead) {
   // padding node for fake chunk
   SetupDeadServersForChunk("/docs/dead_test.txt", "chunk-dead-999");
 
-  gfs::GetChunkLocationRequest req;
+  mini_fs::GetChunkLocationRequest req;
   req.set_filename("/docs/dead_test.txt");
   req.set_chunk_index(0);
-  gfs::GetChunkLocationReply rep;
+  mini_fs::GetChunkLocationReply rep;
   ::grpc::ServerContext context;
 
   // [Act]

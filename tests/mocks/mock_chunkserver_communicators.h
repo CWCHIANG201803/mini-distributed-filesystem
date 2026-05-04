@@ -8,7 +8,7 @@
 class MockChunkServerMasterCommunicator : public ChunkServerMasterCommunicator {
  public:
   MOCK_METHOD(grpc::Status, SendHeartbeat,
-              (grpc::ClientContext*, const gfs::HeartbeatRequest&,
-               gfs::HeartbeatReply*),
+              (grpc::ClientContext*, const mini_fs::HeartbeatRequest&,
+               mini_fs::HeartbeatReply*),
               (override));
 };

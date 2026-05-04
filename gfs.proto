@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-package gfs;
+package mini_fs;
 
 // ===================================================================
 //                        MASTER NODE API

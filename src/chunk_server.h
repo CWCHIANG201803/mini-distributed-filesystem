@@ -15,30 +15,30 @@ class ChunkServerMasterCommunicator {
 
   // 只需要宣告我們會用到的功能！
   virtual grpc::Status SendHeartbeat(grpc::ClientContext* context,
-                                     const gfs::HeartbeatRequest& request,
-                                     gfs::HeartbeatReply* reply) = 0;
+                                     const mini_fs::HeartbeatRequest& request,
+                                     mini_fs::HeartbeatReply* reply) = 0;
 };
 
 class GrpcChunkServerMasterCommunicator : public ChunkServerMasterCommunicator {
  public:
   explicit GrpcChunkServerMasterCommunicator(
       std::shared_ptr<grpc::Channel> channel)
-      : stub_(gfs::MasterService::NewStub(channel)) {}
+      : stub_(mini_fs::MasterService::NewStub(channel)) {}
 
   grpc::Status SendHeartbeat(grpc::ClientContext* context,
-                             const gfs::HeartbeatRequest& request,
-                             gfs::HeartbeatReply* reply) override {
+                             const mini_fs::HeartbeatRequest& request,
+                             mini_fs::HeartbeatReply* reply) override {
     // 這裡才真正呼叫底層的 gRPC Stub
     return stub_->SendHeartbeat(context, request, reply);
   }
 
  private:
-  std::unique_ptr<gfs::MasterService::Stub> stub_;
+  std::unique_ptr<mini_fs::MasterService::Stub> stub_;
 };
 
 namespace mini_fs {
 
-class ChunkServer : public gfs::ChunkServerService::Service {
+class ChunkServer : public mini_fs::ChunkServerService::Service {
  public:
   ChunkServer(std::unique_ptr<ChunkServerMasterCommunicator> master_comm,
               const std::string& server_address,
@@ -46,15 +46,15 @@ class ChunkServer : public gfs::ChunkServerService::Service {
   void Start();
   bool SendHeartbeatOnce();
   ::grpc::Status WriteChunk(::grpc::ServerContext* context,
-                            const ::gfs::WriteChunkRequest* request,
-                            ::gfs::WriteChunkReply* response) override;
+                            const ::mini_fs::WriteChunkRequest* request,
+                            ::mini_fs::WriteChunkReply* response) override;
 
   ::grpc::Status ReadChunk(::grpc::ServerContext* context,
-                           const ::gfs::ReadChunkRequest* request,
-                           ::gfs::ReadChunkReply* response) override;
+                           const ::mini_fs::ReadChunkRequest* request,
+                           ::mini_fs::ReadChunkReply* response) override;
 
  private:
-  // std::unique_ptr<gfs::MasterService::Stub> stub_;
+  // std::unique_ptr<mini_fs::MasterService::Stub> stub_;
   std::atomic<bool> is_running_{true};
   std::string server_address_;
   std::shared_ptr<IFileSystem> fs_;
