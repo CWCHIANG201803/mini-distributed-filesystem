@@ -105,43 +105,55 @@ TEST_F(ClientTest, UnableCreateFile) {
   EXPECT_FALSE(result);
 }
 
-TEST_F(ClientTest, GetChunkLocationSuccess_ReturnsHandleAndIPs) {
-  // [Arrange] 預期 Client 會去呼叫 Master 詢問位置
+TEST_F(ClientTest, GetChunkLocationSuccess_ReturnsHandleAndLocations) {
+  // [Arrange] Setup the mock communicators
   auto mock_comm = std::make_unique<MockClientMasterCommunicator>();
   auto mock_cs_comm = std::make_unique<MockClientChunkServerCommunicator>();
-  EXPECT_CALL(*mock_comm, GetChunkLocation(_, _, _))
+
+  EXPECT_CALL(*mock_comm, GetChunkLocation(testing::_, testing::_, testing::_))
       .Times(1)
       .WillOnce([](::grpc::ClientContext* context,
                    const ::gfs::GetChunkLocationRequest& request,
                    ::gfs::GetChunkLocationReply* response) {
-        // 驗證 Client 送出的請求內容是否正確
+        // Verify if the Client sends the correct request
         EXPECT_EQ(request.filename(), "/test_read.txt");
         EXPECT_EQ(request.chunk_index(), 0);
 
-        // 模擬 Master 查表後，回傳 Chunk Handle 和兩台 ChunkServer 的 IP
+        // 🌟 Use the newly designed SSOT proto fields!
         response->set_chunk_handle("chunk-999");
-        response->add_replica_locations("192.168.0.101:50052");
-        response->add_replica_locations("192.168.0.102:50052");
+        response->set_primary_location(
+            "192.168.0.101:50052");  // Set the Primary
+        response->add_secondary_locations(
+            "192.168.0.102:50052");  // Set Secondary 1
+        response->add_secondary_locations(
+            "192.168.0.103:50052");  // Set Secondary 2 (usually 3 replicas in
+                                     // total)
 
         return ::grpc::Status::OK;
       });
 
   client_ = std::make_unique<Client>(
       std::move(mock_comm), std::move(mock_cs_comm), "192.168.1.100:50051", 0);
-  // 準備接收回傳值的變數
+
+  // Variables to catch the outputs
   std::string handle;
-  std::vector<std::string> ips;
+  std::string primary_ip;                  // 🌟 Explicit variable for primary
+  std::vector<std::string> secondary_ips;  // 🌟 Explicit vector for secondaries
 
-  // [Act] 呼叫 Client 的 API
-  bool result =
-      client_->GetChunkLocationFromMaster("/test_read.txt", 0, handle, ips);
+  // [Act] 🌟 The API signature of Client needs to be updated to match the new
+  // flow
+  bool result = client_->GetChunkLocationFromMaster("/test_read.txt", 0, handle,
+                                                    primary_ip, secondary_ips);
 
-  // [Assert] 驗證 Client 是否有把 Master 給的回應正確解析出來
+  // [Assert] Verify the parsed result
   EXPECT_TRUE(result);
   EXPECT_EQ(handle, "chunk-999");
-  ASSERT_EQ(ips.size(), 2);
-  EXPECT_EQ(ips[0], "192.168.0.101:50052");
-  EXPECT_EQ(ips[1], "192.168.0.102:50052");
+
+  // 🌟 Verify Primary and Secondaries explicitly
+  EXPECT_EQ(primary_ip, "192.168.0.101:50052");
+  ASSERT_EQ(secondary_ips.size(), 2);
+  EXPECT_EQ(secondary_ips[0], "192.168.0.102:50052");
+  EXPECT_EQ(secondary_ips[1], "192.168.0.103:50052");
 }
 
 // 專門用來測試 Client 與 ChunkServer 互動的 Test Fixture

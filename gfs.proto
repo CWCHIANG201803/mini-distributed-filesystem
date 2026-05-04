@@ -47,8 +47,10 @@ message GetChunkLocationRequest {
 
 // Reply by master to reveal the chunk access information (chunk_handler and all replica locations)
 message GetChunkLocationReply {
-  string chunk_handle = 1;
-  repeated string replica_locations = 2; // 所有擁有這個 Chunk 的 ChunkServer IP
+  bool success = 1;
+  string chunk_handle = 2;
+  string primary_location = 3;
+  repeated string secondary_locations = 4;
 }
 
 

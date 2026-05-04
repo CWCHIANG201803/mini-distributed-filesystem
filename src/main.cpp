@@ -76,10 +76,12 @@ void RunClient() {
 
   // bool result =
   // client_->GetChunkLocationFromMaster("/test_read.txt", 0, handle, ips);
-  std::vector<std::string> ips;
-  client.GetChunkLocationFromMaster(file_name, 0, chunk_handle, ips);
+  std::string primary_ip;
+  std::vector<std::string> secondary_ips;
+  client.GetChunkLocationFromMaster(file_name, 0, chunk_handle, primary_ip,
+                                    secondary_ips);
   std::string out_data;
-  client.FetchDataFromChunkServer(ips[0], chunk_handle, 0, 100, out_data);
+  client.FetchDataFromChunkServer(primary_ip, chunk_handle, 0, 100, out_data);
 }
 
 int main() {

@@ -139,14 +139,6 @@ void Master::SweeperLoop() {
     ::grpc::ServerContext* context,
     const ::gfs::GetChunkLocationRequest* request,
     ::gfs::GetChunkLocationReply* response) {
-  /*
-  request
-      # file name
-      # chunk index
-  reply
-      # chunk_handle
-      # replica_locations
-  */
   {
     std::unique_lock<std::shared_mutex> lock(mtx_);
     std::string file_name = request->filename();
@@ -163,9 +155,17 @@ void Master::SweeperLoop() {
     std::string chunk_handle = node->chunk_handles[request->chunk_index()];
     response->set_chunk_handle(chunk_handle);
     if (chunk_handler_replica_map_.count(chunk_handle) > 0) {
-      for (const std::string& location :
-           chunk_handler_replica_map_[chunk_handle])
-        response->add_replica_locations(location);
+      std::vector<std::string> replica_locations =
+          chunk_handler_replica_map_[chunk_handle];
+      for (int idx = 0; idx < replica_locations.size() - 1; idx++) {
+        response->add_secondary_locations(replica_locations[idx]);
+      }
+      response->set_primary_location(
+          chunk_handler_replica_map_[chunk_handle].back());
+
+      // Select a replica as primary, while other is secondary
+      // Currently, the expedient solution is to take the last as the primary,
+      // the rest is secondaries
     }
   }
 

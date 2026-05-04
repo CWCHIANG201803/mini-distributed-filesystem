@@ -96,7 +96,8 @@ TEST_F(GfsIntegrationTest, EndToEndFileCreationAndReadWrite) {
   std::string chunk_handle;
   std::string write_data = "Hello, GFS Integration World!";
   std::string out_data;
-  std::vector<std::string> ips;
+  std::string primary_ip;
+  std::vector<std::string> secondary_ips;
 
   // [Act & Assert] Use program auto-check instead of manually viewing LOGs
 
@@ -106,16 +107,18 @@ TEST_F(GfsIntegrationTest, EndToEndFileCreationAndReadWrite) {
                                  "receive enough Heartbeats";
 
   // 2. Get location
-  client.GetChunkLocationFromMaster(file_name, 0, chunk_handle, ips);
-  ASSERT_GT(ips.size(), 0) << "No Replica IP obtained!";
+  client.GetChunkLocationFromMaster(file_name, 0, chunk_handle, primary_ip,
+                                    secondary_ips);
+  ASSERT_GT(secondary_ips.size(), 0) << "No Replica IP obtained!";
 
   // 3. Write data
-  bool write_success = client.WriteChunk(chunk_handle, ips[0], 0, write_data);
+  bool write_success =
+      client.WriteChunk(chunk_handle, primary_ip, 0, write_data);
   ASSERT_TRUE(write_success) << "Failed to write to ChunkServer!";
 
   // 4. Read data
   bool read_success = client.FetchDataFromChunkServer(
-      ips[0], chunk_handle, 0, write_data.length(), out_data);
+      primary_ip, chunk_handle, 0, write_data.length(), out_data);
   ASSERT_TRUE(read_success) << "Failed to read from ChunkServer!";
 
   // 5. Ultimate verification: The read string must equal the written string!

@@ -72,8 +72,13 @@ TEST_F(CommandLineInterfaceTest, CommandWrite_ValidInput) {
                    const ::gfs::GetChunkLocationRequest&,
                    ::gfs::GetChunkLocationReply* response) {
         response->set_chunk_handle("mock-chunk-999");
-        response->add_replica_locations(
-            "192.168.1.100:50052");  // 給一個假的 IP
+        response->set_primary_location("192.168.1.100:50052");  // 給一個假的 IP
+        response->add_secondary_locations(
+            "192.168.3.100:50052");  // 給一個假的 IP
+        response->add_secondary_locations(
+            "192.168.4.100:50052");  // 給一個假的 IP
+        response->add_secondary_locations(
+            "192.168.5.100:50052");  // 給一個假的 IP
         return ::grpc::Status::OK;
       });
 

@@ -141,7 +141,7 @@ TEST_F(MasterServiceTest, GetChunkLocationSuccess) {
   // 3. 驗證查表結果！
   EXPECT_TRUE(status.ok());
   EXPECT_EQ(reply.chunk_handle(), expected_handle);
-  EXPECT_GT(reply.replica_locations_size(), 0);  // 確保有拿到至少一個 IP
+  EXPECT_GT(reply.secondary_locations_size(), 0);  // 確保有拿到至少一個 IP
 }
 
 TEST_F(MasterServiceTest, GetChunkLocationFileNotFound) {

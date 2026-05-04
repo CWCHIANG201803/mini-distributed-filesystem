@@ -26,10 +26,12 @@ CommandLineInterface::CommandLineInterface(Client& client, std::ostream& out)
     std::getline(ss >> std::ws, data);  // 抓取剩下的字串，並忽略開頭空白
 
     std::string chunk_handle;
-    std::vector<std::string> ips;
-    if (client_.GetChunkLocationFromMaster(filename, 0, chunk_handle, ips) &&
-        !ips.empty()) {
-      if (client_.WriteChunk(chunk_handle, ips[0], 0, data)) {
+    std::string primary_ip;
+    std::vector<std::string> secondary_ips;
+    if (client_.GetChunkLocationFromMaster(filename, 0, chunk_handle,
+                                           primary_ip, secondary_ips) &&
+        !secondary_ips.empty()) {
+      if (client_.WriteChunk(chunk_handle, primary_ip, 0, data)) {
         out_ << "[SUCCESS] Wrote " << data.length() << " bytes to " << filename
              << "\n";
       } else {
@@ -50,12 +52,14 @@ CommandLineInterface::CommandLineInterface(Client& client, std::ostream& out)
     }
 
     std::string chunk_handle;
-    std::vector<std::string> ips;
+    std::string primary_ip;
+    std::vector<std::string> secondary_ips;
     std::string out_data;
-    if (client_.GetChunkLocationFromMaster(filename, 0, chunk_handle, ips) &&
-        !ips.empty()) {
-      if (client_.FetchDataFromChunkServer(ips[0], chunk_handle, offset, length,
-                                           out_data)) {
+    if (client_.GetChunkLocationFromMaster(filename, 0, chunk_handle,
+                                           primary_ip, secondary_ips) &&
+        !secondary_ips.empty()) {
+      if (client_.FetchDataFromChunkServer(primary_ip, chunk_handle, offset,
+                                           length, out_data)) {
         out_ << "[DATA] " << out_data << "\n";
       } else {
         out_ << "[ERROR] Failed to read data from ChunkServer.\n";
