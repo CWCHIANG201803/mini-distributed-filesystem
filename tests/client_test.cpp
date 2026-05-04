@@ -12,7 +12,7 @@ using ::testing::Return;
 
 class ClientTest : public ::testing::Test {
  protected:
-  std::unique_ptr<Client> client_;
+  std::unique_ptr<mini_fs::Client> client_;
 
   void SetUp() override { Logger::enable_info = false; }
 };
@@ -41,9 +41,9 @@ TEST_F(ClientTest, CreateFileSuccessfullyOnce) {
       });
 
   // [Act]
-  client_ = std::make_unique<Client>(std::move(mock_master_comm),
-                                     std::move(mock_cs_comm),
-                                     "192.168.1.100:50051", 0);
+  client_ = std::make_unique<mini_fs::Client>(std::move(mock_master_comm),
+                                              std::move(mock_cs_comm),
+                                              "192.168.1.100:50051", 0);
   bool result = client_->CreateFile("/a/b/c.txt");
 
   // [Assert]
@@ -80,7 +80,7 @@ TEST_F(ClientTest, CreateFileFailTwiceSuccessLast) {
         response->set_success(true);
         return ::grpc::Status::OK;
       });
-  client_ = std::make_unique<Client>(
+  client_ = std::make_unique<mini_fs::Client>(
       std::move(mock_comm), std::move(mock_cs_comm), "192.168.1.100:50051", 0);
   bool result = client_->CreateFile("/a/b/c.txt");
   EXPECT_TRUE(result);
@@ -99,7 +99,7 @@ TEST_F(ClientTest, UnableCreateFile) {
         response->set_success(false);
         return ::grpc::Status::OK;
       });
-  client_ = std::make_unique<Client>(
+  client_ = std::make_unique<mini_fs::Client>(
       std::move(mock_comm), std::move(mock_cs_comm), "192.168.1.100:50051", 0);
   bool result = client_->CreateFile("/a/b/c.txt");
   EXPECT_FALSE(result);
@@ -132,7 +132,7 @@ TEST_F(ClientTest, GetChunkLocationSuccess_ReturnsHandleAndLocations) {
         return ::grpc::Status::OK;
       });
 
-  client_ = std::make_unique<Client>(
+  client_ = std::make_unique<mini_fs::Client>(
       std::move(mock_comm), std::move(mock_cs_comm), "192.168.1.100:50051", 0);
 
   // Variables to catch the outputs
@@ -184,8 +184,8 @@ TEST_F(ClientToChunkServerTest, FetchDataSuccess_ReturnsData) {
       });
 
   auto dummy_master_comm = std::make_unique<MockClientMasterCommunicator>();
-  Client client(std::move(dummy_master_comm), std::move(mock_cs_comm),
-                "dummy_client", 0);
+  mini_fs::Client client(std::move(dummy_master_comm), std::move(mock_cs_comm),
+                         "dummy_client", 0);
 
   std::string result_data;
 

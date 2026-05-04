@@ -82,6 +82,8 @@ class GrpcClientMasterCommunicator : public ClientMasterCommunicator {
   std::unique_ptr<gfs::MasterService::Stub> stub_;
 };
 
+namespace mini_fs {
+
 class Client {
  public:
   explicit Client(std::unique_ptr<ClientMasterCommunicator> comm,
@@ -126,5 +128,6 @@ class Client {
       chunk_handle_replica_map_;
   int retry_delay_ms_;
 };
+}  // namespace mini_fs
 
 #endif  // GFS_LITE_CLIENT_H_

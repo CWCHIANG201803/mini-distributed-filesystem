@@ -56,9 +56,9 @@ void RunClient() {
 
   auto channel = grpc::CreateChannel("127.0.0.1:50051",
                                      grpc::InsecureChannelCredentials());
-  Client client(std::make_unique<GrpcClientMasterCommunicator>(channel),
-                std::make_unique<GrpcClientChunkServerCommunicator>(),
-                "Client-VIP");
+  mini_fs::Client client(
+      std::make_unique<GrpcClientMasterCommunicator>(channel),
+      std::make_unique<GrpcClientChunkServerCommunicator>(), "Client-VIP");
 
   std::string file_name = "/a/b/c.txt";
   LOG_INFO(">>> Client starts creating file...");

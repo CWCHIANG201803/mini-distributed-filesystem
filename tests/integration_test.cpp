@@ -87,10 +87,11 @@ TEST_F(GfsIntegrationTest, EndToEndFileCreationAndReadWrite) {
   // [Arrange] Create a Client
   auto channel = grpc::CreateChannel("127.0.0.1:50051",
                                      grpc::InsecureChannelCredentials());
-  Client client(std::make_unique<GrpcClientMasterCommunicator>(channel),
-                std::make_unique<GrpcClientChunkServerCommunicator>(),
-                "Integration-Client",
-                1000);  // 縮短重試等待時間為 1 秒
+  mini_fs::Client client(
+      std::make_unique<GrpcClientMasterCommunicator>(channel),
+      std::make_unique<GrpcClientChunkServerCommunicator>(),
+      "Integration-Client",
+      1000);  // 縮短重試等待時間為 1 秒
 
   std::string file_name = "/integration/c.txt";
   std::string chunk_handle;

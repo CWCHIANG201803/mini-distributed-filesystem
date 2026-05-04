@@ -14,12 +14,12 @@ using CommandHandler = std::function<void(std::stringstream&)>;
 class CommandLineInterface {
  public:
   // 依賴注入：傳入 Client 和負責輸出的 ostream (預設為 std::cout)
-  CommandLineInterface(Client& client, std::ostream& out = std::cout);
+  CommandLineInterface(mini_fs::Client& client, std::ostream& out = std::cout);
   // 🌟 回傳 bool：true 代表繼續執行，false 代表結束程式
   bool ExecuteLine(const std::string& line);
 
  private:
-  Client& client_;
+  mini_fs::Client& client_;
   std::ostream& out_;
   std::unordered_map<std::string, CommandHandler> cmd_map_;
 };

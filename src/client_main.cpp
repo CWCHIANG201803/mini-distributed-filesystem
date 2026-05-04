@@ -12,9 +12,10 @@ int main(int argc, char* argv[]) {
   auto channel =
       grpc::CreateChannel(master_addr, grpc::InsecureChannelCredentials());
 
-  Client client(std::make_unique<GrpcClientMasterCommunicator>(channel),
-                std::make_unique<GrpcClientChunkServerCommunicator>(),
-                "Terminal-Agent-007");
+  mini_fs::Client client(
+      std::make_unique<GrpcClientMasterCommunicator>(channel),
+      std::make_unique<GrpcClientChunkServerCommunicator>(),
+      "Terminal-Agent-007");
 
   CommandLineInterface cli(client);
 

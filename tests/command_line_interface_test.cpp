@@ -14,7 +14,7 @@ using ::testing::Return;
 
 class CommandLineInterfaceTest : public ::testing::Test {
  protected:
-  std::unique_ptr<Client> client_;
+  std::unique_ptr<mini_fs::Client> client_;
   std::ostringstream dummy_out_;  // 用來攔截 CLI 輸出的字串流！
 
   void SetUp() override {
@@ -31,7 +31,7 @@ class CommandLineInterfaceTest : public ::testing::Test {
           return grpc::Status::OK;
         });
 
-    client_ = std::make_unique<Client>(
+    client_ = std::make_unique<mini_fs::Client>(
         std::move(mock_master_comm), std::move(mock_cs_comm), "TestClient", 0);
   }
 };
@@ -97,8 +97,8 @@ TEST_F(CommandLineInterfaceTest, CommandWrite_ValidInput) {
       });
 
   // 把設定好的 Mock 塞給全新的 Client
-  Client test_client(std::move(mock_master), std::move(mock_cs), "TestClient",
-                     0);
+  mini_fs::Client test_client(std::move(mock_master), std::move(mock_cs),
+                              "TestClient", 0);
 
   // 我們自己建一個 dummy_out 來攔截螢幕輸出
   std::ostringstream dummy_out;

@@ -4,9 +4,9 @@
 
 #include "logger.h"
 
-Client::Client(std::unique_ptr<ClientMasterCommunicator> master_comm,
-               std::unique_ptr<ClientChunkServerCommunicator> cs_comm,
-               const std::string& client_address, int retry_delay_ms)
+mini_fs::Client::Client(std::unique_ptr<ClientMasterCommunicator> master_comm,
+                        std::unique_ptr<ClientChunkServerCommunicator> cs_comm,
+                        const std::string& client_address, int retry_delay_ms)
     : master_comm_(std::move(master_comm)),
       cs_comm_(std::move(cs_comm)),
       client_address_(client_address),
@@ -14,7 +14,7 @@ Client::Client(std::unique_ptr<ClientMasterCommunicator> master_comm,
   LOG_INFO("[Client] Init the client " << client_address_);
 }
 
-bool Client::CreateFile(const std::string& file_name) {
+bool mini_fs::Client::CreateFile(const std::string& file_name) {
   int retries = 5;
   while (retries >= 0) {
     ::grpc::ClientContext context;
@@ -56,9 +56,9 @@ bool Client::CreateFile(const std::string& file_name) {
   return false;
 }
 
-bool Client::WriteChunk(const std::string& chunk_handle,
-                        const std::string& chunkserver_ip, int offset,
-                        const std::string& data) {
+bool mini_fs::Client::WriteChunk(const std::string& chunk_handle,
+                                 const std::string& chunkserver_ip, int offset,
+                                 const std::string& data) {
   ::grpc::ClientContext context;
   gfs::WriteChunkRequest req;
   gfs::WriteChunkReply rep;
@@ -86,7 +86,7 @@ bool Client::WriteChunk(const std::string& chunk_handle,
   return true;
 }
 
-bool Client::GetChunkLocationFromMaster(
+bool mini_fs::Client::GetChunkLocationFromMaster(
     const std::string& filename, int32_t chunk_index,
     std::string& out_chunk_handle, std::string& primary_ip,
     std::vector<std::string>& secondary_ips) {
@@ -119,9 +119,9 @@ bool Client::GetChunkLocationFromMaster(
   return true;
 }
 
-bool Client::FetchDataFromChunkServer(const std::string& chunkserver_ip,
-                                      const std::string& handle, int offset,
-                                      int length, std::string& out_data) {
+bool mini_fs::Client::FetchDataFromChunkServer(
+    const std::string& chunkserver_ip, const std::string& handle, int offset,
+    int length, std::string& out_data) {
   ::grpc::ClientContext context;
   gfs::ReadChunkRequest req;
   req.set_chunk_handle(handle);

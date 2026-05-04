@@ -1,6 +1,7 @@
 #include "command_line_interface.h"
 
-CommandLineInterface::CommandLineInterface(Client& client, std::ostream& out)
+CommandLineInterface::CommandLineInterface(mini_fs::Client& client,
+                                           std::ostream& out)
     : client_(client), out_(out) {
   // create file
   cmd_map_["create"] = [this](std::stringstream& ss) {
