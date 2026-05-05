@@ -107,12 +107,7 @@ class Client {
     return chunk_handle_replica_map_.at(file_name).second;
   }
 
-  // bool GetChunkLocationFromMaster(const std::string& filename,
-  //                                 int32_t chunk_index,
-  //                                 std::string& out_chunk_handle,
-  //                                 std::vector<std::string>& out_replica_ips);
-
-  bool GetChunkLocationFromMaster(const std::string& filename,
+    bool GetChunkLocationFromMaster(const std::string& filename,
                                   int32_t chunk_index,
                                   std::string& out_chunk_handle,
                                   std::string& primary_ip,

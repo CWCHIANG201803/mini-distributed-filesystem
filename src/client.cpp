@@ -1,7 +1,11 @@
 #include "client.h"
 
+#include <boost/uuid/uuid.hpp>
+#include <boost/uuid/uuid_generators.hpp>
+#include <boost/uuid/uuid_io.hpp>
 #include <thread>
 
+#include "common/utils.h"
 #include "logger.h"
 
 mini_fs::Client::Client(std::unique_ptr<ClientMasterCommunicator> master_comm,

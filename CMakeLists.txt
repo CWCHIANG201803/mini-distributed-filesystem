@@ -8,7 +8,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # 1. 尋找 gRPC 與 Protobuf 套件
 find_package(gRPC CONFIG REQUIRED)
 find_package(Protobuf CONFIG REQUIRED)
-
+find_package(Boost REQUIRED COMPONENTS uuid)
 
 
 # 2. 定義 proto 檔案路徑與生成的 C++ 檔案路徑
@@ -30,6 +30,10 @@ add_custom_command(
     DEPENDS "${PROTO_FILE}"
 )
 
+add_library(common_lib src/common/utils.cpp)
+target_include_directories(common_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(common_lib PUBLIC Boost::uuid)
+
 add_executable(chunkserver src/chunk_server_main.cpp src/chunk_server.cpp src/local_file_system.cpp ${PROTO_SRC} ${GRPC_SRC})
 target_link_libraries(chunkserver PRIVATE gRPC::grpc++ protobuf::libprotobuf)
 target_include_directories(chunkserver PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
@@ -40,10 +44,10 @@ target_include_directories(master PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 
 add_executable(client src/client_main.cpp src/client.cpp src/command_line_interface.cpp ${PROTO_SRC} ${GRPC_SRC})
-target_link_libraries(client PRIVATE gRPC::grpc++ protobuf::libprotobuf)
+target_link_libraries(client PRIVATE common_lib gRPC::grpc++ protobuf::libprotobuf)
 target_include_directories(client PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-
 include(CTest)
+
 enable_testing()
 
 # find gtest package
