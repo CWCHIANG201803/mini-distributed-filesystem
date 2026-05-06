@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <thread>
 
+#include "common/constants.h"
 #include "logger.h"
 
 mini_fs::ChunkServer::ChunkServer(
@@ -40,16 +41,28 @@ void mini_fs::ChunkServer::Start() {
 ::grpc::Status mini_fs::ChunkServer::WriteChunk(
     ::grpc::ServerContext* context, const ::mini_fs::WriteChunkRequest* request,
     ::mini_fs::WriteChunkReply* response) {
-  // Compose file path
+  // 1. 🛡️ 防禦性檢查：先確認提貨單號 (data_id) 真的有貨
+  auto staged_data_opt = stag_buffer_.Get(request->data_id());
+  if (!staged_data_opt.has_value()) {
+    LOG_ERROR("Data ID not found in staging buffer: " << request->data_id());
+    return ::grpc::Status(::grpc::StatusCode::NOT_FOUND,
+                          "Staged data not found or expired");
+  }
+
+  // 2. 組裝路徑
   std::string file_path = "/tmp/gfs_chunks/" + request->chunk_handle();
 
-  // Call file system interface to write data
-  bool success = fs_->WriteFile(file_path, request->offset(), request->data());
+  // 3. 寫入檔案 (這時用 .value() 絕對安全)
+  bool success =
+      fs_->WriteFile(file_path, request->offset(), staged_data_opt.value());
 
   response->set_success(success);
   if (success) {
-    response->set_bytes_written(request->data().size());
+    response->set_bytes_written(staged_data_opt.value().size());
+    // 🌟 寫入成功後，別忘了把暫存區清掉！
+    stag_buffer_.Remove(request->data_id());
   }
+
   return ::grpc::Status::OK;
 }
 
@@ -66,5 +79,35 @@ void mini_fs::ChunkServer::Start() {
     response->set_data(out_data);
   }
 
+  return ::grpc::Status::OK;
+}
+
+// incomplete!
+::grpc::Status mini_fs::ChunkServer::PushData(
+    ::grpc::ServerContext* context, const ::mini_fs::PushDataRequest* request,
+    ::mini_fs::PushDataReply* response) {
+  if (request->chunk_handle().empty() || request->data_id().empty()) {
+    response->set_success(false);
+    return ::grpc::Status(::grpc::StatusCode::INVALID_ARGUMENT,
+                          "The request is incomplete");
+  }
+
+  // To defend very large data!
+  if (request->data().size() > kChunkSize) {
+    LOG_ERROR("Client tried to push oversized data: " << request->data().size()
+                                                      << " bytes.");
+    response->set_success(false);
+    return ::grpc::Status(::grpc::StatusCode::OUT_OF_RANGE,
+                          "Data size exceeds maximum allowed size.");
+  }
+  // the data structure itself has unique lock, there is no need to lock again.
+  stag_buffer_.Put(request->data_id(), request->data());
+
+  // keep track of data stream
+  LOG_INFO("Successfully staged data. [ID: "
+           << request->data_id() << "] [Chunk: " << request->chunk_handle()
+           << "] [Size: " << request->data().size() << " bytes]");
+
+  response->set_success(true);
   return ::grpc::Status::OK;
 }

@@ -66,9 +66,10 @@ service ChunkServerService {
 
 // Request by client to chunk server for writing chunk
 message WriteChunkRequest {
-    string chunk_handle = 1;
-    int32 offset = 2;   // Starting position for write (can use int32 or int64)
-    bytes data = 3;   // Actual binary or text data
+    string chunk_handle = 1; // 📍 目標 Chunk
+    string data_id = 2;      // 🎟️ 提貨單號碼牌 (去記憶體裡找資料)
+    int32 offset = 3;        // 📏 Chunk 內的寫入起始位置
+    repeated string secondary_ips = 4; 
 }
 
 // Reply by chunk server to the client for writing chunk

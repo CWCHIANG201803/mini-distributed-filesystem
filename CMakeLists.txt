@@ -30,12 +30,15 @@ add_custom_command(
     DEPENDS "${PROTO_FILE}"
 )
 
+add_library(staging_buffer src/staging_buffer.cpp)
+target_include_directories(staging_buffer PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+
 add_library(common_lib src/common/utils.cpp)
 target_include_directories(common_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(common_lib PUBLIC Boost::uuid)
 
 add_executable(chunkserver src/chunk_server_main.cpp src/chunk_server.cpp src/local_file_system.cpp ${PROTO_SRC} ${GRPC_SRC})
-target_link_libraries(chunkserver PRIVATE gRPC::grpc++ protobuf::libprotobuf)
+target_link_libraries(chunkserver PRIVATE gRPC::grpc++ protobuf::libprotobuf staging_buffer)
 target_include_directories(chunkserver PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 add_executable(master src/master_main.cpp src/master.cpp src/namespace_manager.cpp ${PROTO_SRC} ${GRPC_SRC})
@@ -64,6 +67,7 @@ add_executable(mini_ds_test
     src/chunk_server.cpp
     src/client.cpp
     src/command_line_interface.cpp
+    src/staging_buffer.cpp
     ${PROTO_SRC}
     ${GRPC_SRC}
 )
@@ -75,6 +79,7 @@ target_link_libraries(mini_ds_test
     GTest::gmock  # <--- Add gmock library
     gRPC::grpc++
     protobuf::libprotobuf
+    common_lib
 )
 target_include_directories(mini_ds_test PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(mini_ds_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -94,6 +99,7 @@ add_executable(mini_ds_main
     src/chunk_server.cpp
     src/client.cpp
     src/local_file_system.cpp
+    src/staging_buffer.cpp
     ${PROTO_SRC}
     ${GRPC_SRC}
 )
@@ -102,6 +108,7 @@ target_link_libraries(mini_ds_main
     PRIVATE
     gRPC::grpc++
     protobuf::libprotobuf
+    common_lib
 )
 
 target_include_directories(mini_ds_main PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
@@ -115,6 +122,7 @@ add_executable(mini_ds_integration_test
     src/chunk_server.cpp
     src/client.cpp
     src/local_file_system.cpp
+    src/staging_buffer.cpp
     ${PROTO_SRC}
     ${GRPC_SRC}
 )
@@ -124,6 +132,7 @@ target_link_libraries(mini_ds_integration_test
     GTest::gmock
     gRPC::grpc++
     protobuf::libprotobuf
+    common_lib
 )
 target_include_directories(mini_ds_integration_test PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
 gtest_discover_tests(mini_ds_integration_test)

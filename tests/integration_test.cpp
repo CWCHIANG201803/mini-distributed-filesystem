@@ -107,15 +107,9 @@ TEST_F(GfsIntegrationTest, EndToEndFileCreationAndReadWrite) {
   ASSERT_TRUE(create_success) << "File creation failed! Possibly Master didn't "
                                  "receive enough Heartbeats";
 
-  // 2. Get location
-  client.GetChunkLocationFromMaster(file_name, 0, chunk_handle, primary_ip,
-                                    secondary_ips);
-  ASSERT_GT(secondary_ips.size(), 0) << "No Replica IP obtained!";
-
-  // 3. Write data
-  bool write_success =
-      client.WriteChunk(chunk_handle, primary_ip, 0, write_data);
-  ASSERT_TRUE(write_success) << "Failed to write to ChunkServer!";
+  size_t offset = 0;
+  ::grpc::Status status = client.Write(file_name, write_data, offset);
+  ASSERT_TRUE(status.ok()) << "Failed to write to ChunkServer!";
 
   // 4. Read data
   bool read_success = client.FetchDataFromChunkServer(

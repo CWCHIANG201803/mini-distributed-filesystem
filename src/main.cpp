@@ -63,14 +63,18 @@ void RunClient() {
   std::string file_name = "/a/b/c.txt";
   LOG_INFO(">>> Client starts creating file...");
   std::string chunk_handle;
-  if (client.CreateFile(file_name)) {
-    chunk_handle = client.GetChunkHandle(file_name);
-    std::vector<std::string> replica_locations = client.GetReplicas(file_name);
-
-    std::string data = "Hello, GFS In-Process World!";
-    LOG_INFO(">>> Client starts writing data to: " << replica_locations[0]);
-    client.WriteChunk(chunk_handle, replica_locations[0], 0, data);
+  if (!client.CreateFile(file_name)) {
+    LOG_ERROR("Unable to create the file " << file_name);
+    return;
   }
+
+  chunk_handle = client.GetChunkHandle(file_name);
+  std::vector<std::string> replica_locations = client.GetReplicas(file_name);
+
+  std::string data = "Hello, GFS In-Process World!";
+  LOG_INFO(">>> Client starts writing data to: " << replica_locations[0]);
+  size_t offset = 0;
+  ::grpc::Status status = client.Write(file_name, data, offset);
 
   LOG_INFO(">>> Client starts reading file...");
 

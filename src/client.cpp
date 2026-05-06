@@ -3,8 +3,10 @@
 #include <boost/uuid/uuid.hpp>
 #include <boost/uuid/uuid_generators.hpp>
 #include <boost/uuid/uuid_io.hpp>
+#include <future>
 #include <thread>
 
+#include "common/constants.h"
 #include "common/utils.h"
 #include "logger.h"
 
@@ -60,36 +62,6 @@ bool mini_fs::Client::CreateFile(const std::string& file_name) {
   return false;
 }
 
-bool mini_fs::Client::WriteChunk(const std::string& chunk_handle,
-                                 const std::string& chunkserver_ip, int offset,
-                                 const std::string& data) {
-  ::grpc::ClientContext context;
-  mini_fs::WriteChunkRequest req;
-  mini_fs::WriteChunkReply rep;
-
-  req.set_chunk_handle(chunk_handle);
-  req.set_offset(offset);
-  req.set_data(data);
-
-  ::grpc::Status status =
-      cs_comm_->WriteChunk(chunkserver_ip, &context, req, &rep);
-
-  if (!status.ok()) {
-    LOG_ERROR("[Client] RPC network communication failed! Error code: "
-              << status.error_code() << ", msg: " << status.error_message());
-    return false;
-  }
-
-  if (!rep.success()) {
-    LOG_ERROR("[Client] chunk server refuses writing data");
-    return false;
-  }
-
-  LOG_INFO("[Client]Writing chunk is successful. The written bytes: "
-           << rep.bytes_written());
-  return true;
-}
-
 bool mini_fs::Client::GetChunkLocationFromMaster(
     const std::string& filename, int32_t chunk_index,
     std::string& out_chunk_handle, std::string& primary_ip,
@@ -143,5 +115,133 @@ bool mini_fs::Client::FetchDataFromChunkServer(
   out_data = rep.data();
   LOG_INFO("[Client] Successfully read data \n" << out_data);
 
+  return true;
+}
+
+::grpc::Status mini_fs::Client::Write(const std::string& filename,
+                                      const std::string& data, size_t offset) {
+  size_t chunk_index = offset / kChunkSize;
+  size_t offset_in_chunk = offset % kChunkSize;
+
+  if (offset_in_chunk + data.size() > kChunkSize) {
+    return ::grpc::Status(
+        ::grpc::StatusCode::OUT_OF_RANGE,
+        "Write spans across chunk boundaries (not supported yet)");
+  }
+
+  std::string chunk_handle;
+  std::string primary_ip;
+  std::vector<std::string> secondary_ips;
+  if (!GetChunkLocationFromMaster(filename, chunk_index, chunk_handle,
+                                  primary_ip, secondary_ips)) {
+    return ::grpc::Status(::grpc::StatusCode::NOT_FOUND,
+                          "Failed to get chunk location from Master");
+  }
+
+  if (primary_ip.empty()) {
+    return ::grpc::Status(::grpc::StatusCode::UNAVAILABLE,
+                          "Master returned an empty primary IP");
+  }
+
+  // Data flow
+  std::string data_id = mini_fs::utils::GenerateDataID();
+  std::vector<std::string> all_replicas{primary_ip};
+  all_replicas.insert(all_replicas.begin() + 1, secondary_ips.begin(),
+                      secondary_ips.end());
+
+  std::vector<std::future<bool>> push_results;
+  for (const std::string& ip : all_replicas) {
+    push_results.push_back(std::async(
+        std::launch::async, [this, ip, chunk_handle, data_id, &data]() {
+          return this->InternalPushData(ip, chunk_handle, data_id, data);
+        }));
+  }
+
+  // 4. 等待所有人回傳結果 (Wait & Check)
+  bool all_success = true;
+  for (auto& fut : push_results) {
+    if (!fut.get()) {  // 這裡會 Block 直到該 RPC 結束
+      all_success = false;
+    }
+  }
+
+  if (!all_success) {
+    return ::grpc::Status(::grpc::StatusCode::UNAVAILABLE,
+                          "Some replicas failed to receive data");
+  }
+
+  if (!InternalSendWriteCommand(primary_ip, chunk_handle, data_id,
+                                offset_in_chunk, secondary_ips)) {
+    return ::grpc::Status(::grpc::StatusCode::UNAVAILABLE,
+                          "Unable to send write command successfully");
+  }
+
+  return ::grpc::Status::OK;
+}
+
+bool mini_fs::Client::InternalPushData(const std::string& ip,
+                                       const std::string& chunk_handle,
+                                       const std::string& data_id,
+                                       const std::string& data) {
+  ::grpc::ClientContext context;
+  mini_fs::PushDataRequest req;
+  req.set_chunk_handle(chunk_handle);
+  req.set_data_id(data_id);
+  req.set_data(data);
+
+  mini_fs::PushDataReply rep;
+  ::grpc::Status status = cs_comm_->PushData(ip, &context, req, &rep);
+
+  if (!status.ok()) {
+    LOG_ERROR("[Client] RPC network communication failed! Error code: "
+              << status.error_code() << ", msg: " << status.error_message());
+    return false;
+  }
+
+  if (!rep.success()) {
+    LOG_ERROR("[Client] chunk server refuses writing data");
+    return false;
+  }
+
+  LOG_INFO(
+      "[Client] Pushing data to the target is successful. The bytes of data "
+      << rep.bytes_written());
+
+  return true;
+}
+
+bool mini_fs::Client::InternalSendWriteCommand(
+    const std::string& primary_ip, const std::string& chunk_handle,
+    const std::string& data_id, size_t offset_in_chunk,
+    const std::vector<std::string>& secondary_ips) {
+  ::grpc::ClientContext context;
+  mini_fs::WriteChunkRequest req;
+
+  // 1. 填寫輕量級指令
+  req.set_chunk_handle(chunk_handle);
+  req.set_data_id(data_id);
+  req.set_offset(offset_in_chunk);
+
+  // 2. 塞入小弟名單 (Protobuf 的 repeated string 寫法)
+  for (const auto& ip : secondary_ips) {
+    req.add_secondary_ips(ip);
+  }
+
+  // 3. 只對 Primary 發出致命一擊！
+  mini_fs::WriteChunkReply rep;
+  ::grpc::Status status = cs_comm_->WriteChunk(primary_ip, &context, req, &rep);
+
+  if (!status.ok()) {
+    LOG_ERROR("[Client] Control flow RPC failed: " << status.error_message());
+    return false;
+  }
+
+  if (!rep.success()) {
+    LOG_ERROR("[Client] Primary refused to write chunk");
+    return false;
+  }
+
+  LOG_INFO("[Client] Successfully committed data! Bytes written: "
+           << rep.bytes_written());
   return true;
 }

@@ -88,28 +88,41 @@ class ChunkServerWriteTest : public ::testing::Test {
   }
 };
 
-// 3. 王牌測試案例
 TEST_F(ChunkServerWriteTest, WriteNewChunkSuccessfully) {
   // [Arrange] 嚴格規範假硬碟會收到什麼參數
   EXPECT_CALL(*mock_fs_,
               WriteFile("/tmp/gfs_chunks/chunk-1001", 0, "Hello GFS!"))
       .Times(1)
-      .WillOnce(testing::Return(true));  // 假裝寫入成功
+      .WillOnce(testing::Return(true));
 
-  ::grpc::ServerContext context;
-  mini_fs::WriteChunkRequest req;
-  req.set_chunk_handle("chunk-1001");
-  req.set_offset(0);
-  req.set_data("Hello GFS!");
-  mini_fs::WriteChunkReply rep;
+  // --- 🌟 新增：階段 1 (Data Flow) 預先塞入資料 ---
+  ::grpc::ServerContext push_context;
+  mini_fs::PushDataRequest push_req;
+  push_req.set_chunk_handle("chunk-1001");
+  push_req.set_data_id("test-uuid-999");  // 發一張號碼牌
+  push_req.set_data("Hello GFS!");
+  mini_fs::PushDataReply push_rep;
 
-  // [Act] 呼叫 ChunkServer
-  ::grpc::Status status = chunk_server_->WriteChunk(&context, &req, &rep);
+  // 先打 PushData 讓 Server 把資料存進 StagingBuffer
+  chunk_server_->PushData(&push_context, &push_req, &push_rep);
+  EXPECT_TRUE(push_rep.success());
+
+  // --- 階段 2 (Control Flow) 執行寫入 ---
+  ::grpc::ServerContext write_context;
+  mini_fs::WriteChunkRequest write_req;
+  write_req.set_chunk_handle("chunk-1001");
+  write_req.set_data_id("test-uuid-999");  // 拿同一張號碼牌去提貨！
+  write_req.set_offset(0);
+  mini_fs::WriteChunkReply write_rep;
+
+  // [Act] 呼叫 ChunkServer 的 WriteChunk
+  ::grpc::Status status =
+      chunk_server_->WriteChunk(&write_context, &write_req, &write_rep);
 
   // [Assert] 驗證回傳值
   EXPECT_TRUE(status.ok());
-  EXPECT_TRUE(rep.success());
-  EXPECT_EQ(rep.bytes_written(), 10);
+  EXPECT_TRUE(write_rep.success());
+  EXPECT_EQ(write_rep.bytes_written(), 10);
 }
 
 class ChunkServerReadTest : public ::testing::Test {

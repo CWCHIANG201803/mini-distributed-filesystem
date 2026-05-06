@@ -7,6 +7,7 @@
 
 #include "file_system.h"
 #include "gfs.grpc.pb.h"
+#include "staging_buffer.h"
 
 // 建立一個專屬於 ChunkServer 與 Master 溝通的小介面
 class ChunkServerMasterCommunicator {
@@ -53,12 +54,17 @@ class ChunkServer : public mini_fs::ChunkServerService::Service {
                            const ::mini_fs::ReadChunkRequest* request,
                            ::mini_fs::ReadChunkReply* response) override;
 
+  ::grpc::Status PushData(::grpc::ServerContext* context,
+                          const ::mini_fs::PushDataRequest* request,
+                          ::mini_fs::PushDataReply* response) override;
+
  private:
   // std::unique_ptr<mini_fs::MasterService::Stub> stub_;
   std::atomic<bool> is_running_{true};
   std::string server_address_;
   std::shared_ptr<IFileSystem> fs_;
   std::unique_ptr<ChunkServerMasterCommunicator> master_comm_;
+  StagingBuffer stag_buffer_;
 };
 
 }  // namespace mini_fs
