@@ -14,7 +14,7 @@
 
 // Create an integration test Fixture (corresponding to the preparation work in
 // main)
-class GfsIntegrationTest : public ::testing::Test {
+class MiniFSIntegrationTest : public ::testing::Test {
  protected:
   // Store pointers to servers and services, ensuring they remain alive during
   // tests
@@ -83,7 +83,7 @@ class GfsIntegrationTest : public ::testing::Test {
 };
 
 // Ace test: This is your RunClient()!
-TEST_F(GfsIntegrationTest, EndToEndFileCreationAndReadWrite) {
+TEST_F(MiniFSIntegrationTest, EndToEndFileCreationAndReadWrite) {
   // [Arrange] Create a Client
   auto channel = grpc::CreateChannel("127.0.0.1:50051",
                                      grpc::InsecureChannelCredentials());
@@ -111,7 +111,13 @@ TEST_F(GfsIntegrationTest, EndToEndFileCreationAndReadWrite) {
   ::grpc::Status status = client.Write(file_name, write_data, offset);
   ASSERT_TRUE(status.ok()) << "Failed to write to ChunkServer!";
 
-  // 4. Read data
+  // 🌟 新增這段：讀取之前，先去問 Master 這個檔案的第 0 個 Chunk 在哪裡？
+  bool get_loc_success = client.GetChunkLocationFromMaster(
+      file_name, 0, chunk_handle, primary_ip, secondary_ips);
+  ASSERT_TRUE(get_loc_success) << "Failed to get chunk location for reading!";
+  ASSERT_FALSE(primary_ip.empty()) << "Primary IP is empty!";
+
+  // 4. Read data (現在 primary_ip 和 chunk_handle 有真正的值了！)
   bool read_success = client.FetchDataFromChunkServer(
       primary_ip, chunk_handle, 0, write_data.length(), out_data);
   ASSERT_TRUE(read_success) << "Failed to read from ChunkServer!";
