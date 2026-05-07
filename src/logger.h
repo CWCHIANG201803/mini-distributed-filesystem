@@ -10,17 +10,17 @@ class Logger {
 };
 
 // Macro Wrapper
-#define LOG_INFO(msg)                            \
-  do {                                           \
-    if (Logger::enable_info) {                   \
-      std::cout << "[INFO]" << msg << std::endl; \
-    }                                            \
+#define LOG_INFO(msg)                             \
+  do {                                            \
+    if (Logger::enable_info) {                    \
+      std::cout << "[INFO] " << msg << std::endl; \
+    }                                             \
   } while (0)
 
 // Macro Wrapper
-#define LOG_ERROR(msg)                            \
-  do {                                            \
-    if (Logger::enable_error) {                   \
-      std::cerr << "[ERROR]" << msg << std::endl; \
-    }                                             \
+#define LOG_ERROR(msg)                             \
+  do {                                             \
+    if (Logger::enable_error) {                    \
+      std::cerr << "[ERROR] " << msg << std::endl; \
+    }                                              \
   } while (0)

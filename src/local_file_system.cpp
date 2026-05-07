@@ -4,6 +4,14 @@
 
 #include "logger.h"
 
+// local_file_system.cpp
+LocalFileSystem::LocalFileSystem(const std::string& base_path)
+    : base_path_(base_path) {
+  if (!std::filesystem::exists(base_path_)) {
+    std::filesystem::create_directories(base_path_);
+  }
+}
+
 bool LocalFileSystem::CreateNewFile(const fs::path& src, const fs::path& dest) {
   LOG_INFO("Create a new file " << src.filename() << " in the directory "
                                 << dest.parent_path());
@@ -40,9 +48,10 @@ bool LocalFileSystem::CopyFile(const fs::path& src, const fs::path& dest) {
   return true;
 }
 
-bool LocalFileSystem::WriteFile(const std::string& path, int offset,
+bool LocalFileSystem::WriteFile(const std::string& chunk_handle, int offset,
                                 const std::string& data) {
   // Path should be a complete storage path, e.g., "/tmp/gfs_chunks/chunk-1001".
+  std::string path = GetFullPath(chunk_handle);
   fs::path dest = fs::path(path);
   fs::path parent_dir = dest.parent_path();
 
@@ -90,7 +99,7 @@ bool LocalFileSystem::WriteFile(const std::string& path, int offset,
 
 bool LocalFileSystem::ReadChunkData(const std::string& chunk_handle, int offset,
                                     int length, std::string& out_data) {
-  std::string path = "/tmp/gfs_chunks/" + chunk_handle;
+  std::string path = GetFullPath(chunk_handle);
   if (!fs::exists(path)) {
     LOG_ERROR("the chunk handle " << chunk_handle << "does not exist!");
     return false;

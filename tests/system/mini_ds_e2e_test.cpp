@@ -14,7 +14,7 @@
 
 // Create an integration test Fixture (corresponding to the preparation work in
 // main)
-class MiniFSIntegrationTest : public ::testing::Test {
+class MiniFSEndToEndTest : public ::testing::Test {
  protected:
   // Store pointers to servers and services, ensuring they remain alive during
   // tests
@@ -27,7 +27,7 @@ class MiniFSIntegrationTest : public ::testing::Test {
 
   void SetUp() override {
     Logger::enable_info = true;
-    LOG_INFO("=== [Integration Test] Start the cluster ===");
+    LOG_INFO("=== [End to end Test] Start the cluster ===");
 
     // 1. Start Master (corresponding to your RunMaster, but don't call Wait)
     master_service_ = std::make_unique<mini_fs::Master>();
@@ -83,7 +83,7 @@ class MiniFSIntegrationTest : public ::testing::Test {
 };
 
 // Ace test: This is your RunClient()!
-TEST_F(MiniFSIntegrationTest, EndToEndFileCreationAndReadWrite) {
+TEST_F(MiniFSEndToEndTest, EndToEndFileCreationAndReadWrite) {
   // [Arrange] Create a Client
   auto channel = grpc::CreateChannel("127.0.0.1:50051",
                                      grpc::InsecureChannelCredentials());
