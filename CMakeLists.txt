@@ -66,12 +66,12 @@ enable_testing()
 # find gtest package
 find_package(GTest CONFIG REQUIRED)
 
-add_executable(mini_ds_test
-    tests/master_test.cpp
-    tests/namespace_manager_test.cpp
-    tests/chunkserver_test.cpp
-    tests/client_test.cpp
-    tests/command_line_interface_test.cpp
+add_executable(mini_ds_unit_test
+    tests/unit/master_test.cpp
+    tests/unit/namespace_manager_test.cpp
+    tests/unit/chunkserver_test.cpp
+    tests/unit/client_test.cpp
+    tests/unit/command_line_interface_test.cpp
     src/master.cpp
     src/namespace_manager.cpp
     src/chunk_server.cpp
@@ -83,7 +83,7 @@ add_executable(mini_ds_test
 )
 
 # 確保你的 target 有連結到 gRPC 和 GTest 的函式庫
-target_link_libraries(mini_ds_test
+target_link_libraries(mini_ds_unit_test
     PRIVATE
     GTest::gtest_main
     GTest::gmock  # <--- Add gmock library
@@ -91,13 +91,13 @@ target_link_libraries(mini_ds_test
     protobuf::libprotobuf
     common_lib
 )
-target_include_directories(mini_ds_test PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
-target_include_directories(mini_ds_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(mini_ds_unit_test PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
+target_include_directories(mini_ds_unit_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 include(GoogleTest)
-gtest_discover_tests(mini_ds_test)
+gtest_discover_tests(mini_ds_unit_test)
 
 # 5. 註冊測試給 CTest (CMake 內建的測試跑者)
-add_test(NAME GfsLiteTests COMMAND mini_ds_test)
+add_test(NAME GfsLiteTests COMMAND mini_ds_unit_test)
 
 # ==========================================================
 # 2. 編譯真正的主程式執行檔 (新增這個區塊)
@@ -124,9 +124,9 @@ target_link_libraries(mini_ds_main
 target_include_directories(mini_ds_main PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 
-# === 獨立的整合測試 ===
+# === integration test===
 add_executable(mini_ds_integration_test
-    tests/integration_test.cpp
+    tests/integration/local_file_system_test.cpp
     src/master.cpp
     src/namespace_manager.cpp
     src/chunk_server.cpp
@@ -145,4 +145,31 @@ target_link_libraries(mini_ds_integration_test
     common_lib
 )
 target_include_directories(mini_ds_integration_test PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
+target_include_directories(mini_ds_integration_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 gtest_discover_tests(mini_ds_integration_test)
+
+
+# system testing
+add_executable(mini_ds_system_tests 
+    tests/system/mini_ds_e2e_test.cpp
+    src/master.cpp
+    src/namespace_manager.cpp
+    src/chunk_server.cpp
+    src/client.cpp
+    src/local_file_system.cpp
+    src/staging_buffer.cpp
+    ${PROTO_SRC}
+    ${GRPC_SRC}
+)
+target_link_libraries(mini_ds_system_tests
+    PRIVATE
+    GTest::gtest_main
+    GTest::gmock
+    gRPC::grpc++
+    protobuf::libprotobuf
+    common_lib
+)
+
+target_include_directories(mini_ds_system_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
+target_include_directories(mini_ds_system_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+gtest_discover_tests(mini_ds_system_tests)
