@@ -72,6 +72,7 @@ add_executable(mini_ds_unit_test
     tests/unit/chunkserver_test.cpp
     tests/unit/client_test.cpp
     tests/unit/command_line_interface_test.cpp
+    tests/unit/staging_buffer_test.cpp
     src/master.cpp
     src/namespace_manager.cpp
     src/chunk_server.cpp

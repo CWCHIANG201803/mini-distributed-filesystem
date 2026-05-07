@@ -6,9 +6,11 @@
 
 namespace mini_fs {
 
-void StagingBuffer::Put(const std::string& data_id, const std::string& data) {
-  std::unique_lock lock(mutex_);  // 寫入鎖 (獨佔)
-  buffer_[data_id] = {data, std::chrono::steady_clock::now()};
+void StagingBuffer::Put(const std::string& data_id, const std::string& data,
+                        std::chrono::steady_clock::time_point current_time) {
+  std::unique_lock lock(mutex_);
+  // 🌟 使用外部傳入的時間，而不是寫死的 now()
+  buffer_[data_id] = {data, current_time};
 }
 
 std::optional<std::string> StagingBuffer::Get(
@@ -26,16 +28,17 @@ void StagingBuffer::Remove(const std::string& data_id) {
   buffer_.erase(data_id);
 }
 
-size_t StagingBuffer::CleanupExpiredData(int timeout_seconds) {
-  std::unique_lock lock(mutex_);  // 寫入鎖 (獨佔)
+size_t StagingBuffer::CleanupExpiredData(
+    int timeout_seconds, std::chrono::steady_clock::time_point current_time) {
+  std::unique_lock lock(mutex_);
   size_t removed_count = 0;
-  auto now = std::chrono::steady_clock::now();
 
-  // C++11 之後標準的 map 條件刪除寫法
   for (auto it = buffer_.begin(); it != buffer_.end();) {
+    // 🌟 用傳進來的 current_time 減去當初存入的時間
     auto duration = std::chrono::duration_cast<std::chrono::seconds>(
-                        now - it->second.timestamp)
+                        current_time - it->second.timestamp)
                         .count();
+
     if (duration > timeout_seconds) {
       it = buffer_.erase(it);
       removed_count++;

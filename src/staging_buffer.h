@@ -25,7 +25,9 @@ class StagingBuffer {
   StagingBuffer& operator=(const StagingBuffer&) = delete;
 
   // 將資料放入中繼區 (Client PushData 時呼叫)
-  void Put(const std::string& data_id, const std::string& data);
+  void Put(const std::string& data_id, const std::string& data,
+           std::chrono::steady_clock::time_point current_time =
+               std::chrono::steady_clock::now());
 
   // 取得暫存資料 (準備寫入硬碟時呼叫)
   std::optional<std::string> Get(const std::string& data_id) const;
@@ -34,8 +36,9 @@ class StagingBuffer {
   void Remove(const std::string& data_id);
 
   // 清理過期資料 (防止 Memory Leak)
-  // timeout_seconds: 預設超過 60 秒未被 Commit 的資料將被清除
-  size_t CleanupExpiredData(int timeout_seconds = 60);
+  size_t CleanupExpiredData(int timeout_seconds,
+                            std::chrono::steady_clock::time_point current_time =
+                                std::chrono::steady_clock::now());
 
  private:
   // 讀寫鎖：允許多人同時 Get，但 Put/Remove 時獨佔
