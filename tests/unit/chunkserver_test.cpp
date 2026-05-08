@@ -214,7 +214,7 @@ class ChunkServerReadTest : public ::testing::Test {
   }
 };
 
-TEST_F(ChunkServerWriteTest, ReadChunkSuccess) {
+TEST_F(ChunkServerReadTest, ReadChunkSuccess) {
   // Arrange
   EXPECT_CALL(*mock_fs_, ReadChunkData("chunk-1001", 0, 100, _))
       .WillOnce(DoAll(SetArgReferee<3>("FakeDataFromMock"), Return(true)));

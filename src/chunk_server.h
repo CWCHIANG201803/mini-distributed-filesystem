@@ -59,7 +59,6 @@ class ChunkServer : public mini_fs::ChunkServerService::Service {
                           ::mini_fs::PushDataReply* response) override;
 
  private:
-  // std::unique_ptr<mini_fs::MasterService::Stub> stub_;
   std::atomic<bool> is_running_{true};
   std::string server_address_;
   std::shared_ptr<IFileSystem> fs_;

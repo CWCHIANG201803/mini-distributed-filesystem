@@ -74,6 +74,11 @@ void mini_fs::ChunkServer::Start() {
   bool success = fs_->ReadChunkData(request->chunk_handle(), request->offset(),
                                     request->length(), out_data);
 
+  if (out_data.empty()) {
+    return ::grpc::Status(::grpc::StatusCode::NOT_FOUND,
+                          "Result is empty. Not found");
+  }
+
   response->set_success(success);
   if (success) {
     response->set_data(out_data);
