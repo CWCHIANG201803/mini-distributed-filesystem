@@ -63,14 +63,14 @@ bool mini_fs::Client::CreateFile(const std::string& file_name) {
 }
 
 bool mini_fs::Client::GetChunkLocationFromMaster(
-    const std::string& filename, int32_t chunk_index,
+    const std::string& file_name, int32_t chunk_index,
     std::string& out_chunk_handle, std::string& primary_ip,
     std::vector<std::string>& secondary_ips) {
   // The client will do grpc to get data from the master
 
   ::grpc::ClientContext context;
   mini_fs::GetChunkLocationRequest req;
-  req.set_filename(filename);
+  req.set_filename(file_name);
   req.set_chunk_index(chunk_index);
   mini_fs::GetChunkLocationReply rep;
 
@@ -83,7 +83,7 @@ bool mini_fs::Client::GetChunkLocationFromMaster(
   out_chunk_handle = rep.chunk_handle();
   primary_ip = rep.primary_location();
   LOG_INFO("[Client] Success. The file name "
-           << filename << " the chunk handle " << out_chunk_handle);
+           << file_name << " the chunk handle " << out_chunk_handle);
   LOG_INFO("[Client] The replica locations : ");
   LOG_INFO("[Client] Primary : " << primary_ip);
   LOG_INFO("[Client] Secondary : ");
@@ -118,8 +118,50 @@ bool mini_fs::Client::FetchDataFromChunkServer(
   return true;
 }
 
-::grpc::Status mini_fs::Client::Write(const std::string& filename,
-                                      const std::string& data, size_t offset) {
+::grpc::Status mini_fs::Client::Read(const std::string& file_name, int offset,
+                                     int length, std::string& out_data) {
+  size_t chunk_index = offset / kChunkSize;  // to master
+  size_t offset_in_chunk = offset % kChunkSize;
+  if (offset_in_chunk + length > kChunkSize) {
+    return ::grpc::Status(
+        ::grpc::StatusCode::OUT_OF_RANGE,
+        "Write spans across chunk boundaries (not supported yet)");
+  }
+
+  std::string chunk_handle;
+  std::string primary_ip;
+  std::vector<std::string> secondary_ips;
+  if (!GetChunkLocationFromMaster(file_name, chunk_index, chunk_handle,
+                                  primary_ip, secondary_ips)) {
+    return ::grpc::Status(::grpc::StatusCode::NOT_FOUND,
+                          "Failed to get chunk location from Master");
+  }
+
+  if (primary_ip.empty()) {
+    return ::grpc::Status(::grpc::StatusCode::UNAVAILABLE,
+                          "Master returned an empty primary IP");
+  }
+
+  std::vector<std::string> all_replicas{primary_ip};
+  all_replicas.insert(all_replicas.begin() + 1, secondary_ips.begin(),
+                      secondary_ips.end());
+
+  // try all locations and return as long as there is success
+  // can we send request concurrently?
+  for (const std::string ip : all_replicas) {
+    if (FetchDataFromChunkServer(primary_ip, chunk_handle, offset, length,
+                                 out_data) &&
+        !out_data.empty()) {
+      return ::grpc::Status::OK;
+    }
+  }
+
+  return ::grpc::Status(::grpc::StatusCode::NOT_FOUND, "Unable to read file");
+}
+
+::grpc::Status mini_fs::Client::WriteFile(const std::string& file_name,
+                                          const std::string& data,
+                                          size_t offset) {
   size_t chunk_index = offset / kChunkSize;
   size_t offset_in_chunk = offset % kChunkSize;
 
@@ -132,7 +174,7 @@ bool mini_fs::Client::FetchDataFromChunkServer(
   std::string chunk_handle;
   std::string primary_ip;
   std::vector<std::string> secondary_ips;
-  if (!GetChunkLocationFromMaster(filename, chunk_index, chunk_handle,
+  if (!GetChunkLocationFromMaster(file_name, chunk_index, chunk_handle,
                                   primary_ip, secondary_ips)) {
     return ::grpc::Status(::grpc::StatusCode::NOT_FOUND,
                           "Failed to get chunk location from Master");

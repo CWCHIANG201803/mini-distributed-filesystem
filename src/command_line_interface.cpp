@@ -29,7 +29,7 @@ CommandLineInterface::CommandLineInterface(mini_fs::Client& client,
     // 🌟 關鍵改動：直接調用封裝好的 Write API
     // 在簡單的 CLI 中，我們預設從 offset 0 開始寫入
     size_t offset = 0;
-    ::grpc::Status status = client_.Write(filename, data, offset);
+    ::grpc::Status status = client_.WriteFile(filename, data, offset);
 
     if (status.ok()) {
       out_ << "[SUCCESS] Wrote " << data.length() << " bytes to " << filename
@@ -54,17 +54,15 @@ CommandLineInterface::CommandLineInterface(mini_fs::Client& client,
     std::string primary_ip;
     std::vector<std::string> secondary_ips;
     std::string out_data;
-    if (client_.GetChunkLocationFromMaster(filename, 0, chunk_handle,
-                                           primary_ip, secondary_ips) &&
-        !secondary_ips.empty()) {
-      if (client_.FetchDataFromChunkServer(primary_ip, chunk_handle, offset,
-                                           length, out_data)) {
-        out_ << "[DATA] " << out_data << "\n";
-      } else {
-        out_ << "[ERROR] Failed to read data from ChunkServer.\n";
-      }
+
+    ::grpc::Status status = client_.Read(filename, offset, length, out_data);
+
+    if (status.ok()) {
+      out_ << "[SUCCESS] Read " << length << " bytes from " << filename << "\n";
     } else {
-      out_ << "[ERROR] Could not get location for " << filename << "\n";
+      // 透過 gRPC Status 拿到詳細的錯誤訊息，這比單純的 bool 好用多了
+      out_ << "[ERROR] Read failed: " << status.error_message()
+           << " (Code: " << status.error_code() << ")\n";
     }
   };
 }

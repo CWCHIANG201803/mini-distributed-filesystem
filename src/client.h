@@ -125,7 +125,7 @@ class Client {
     return chunk_handle_replica_map_.at(file_name).second;
   }
 
-  bool GetChunkLocationFromMaster(const std::string& filename,
+  bool GetChunkLocationFromMaster(const std::string& file_name,
                                   int32_t chunk_index,
                                   std::string& out_chunk_handle,
                                   std::string& primary_ip,
@@ -134,8 +134,11 @@ class Client {
                                 const std::string& handle, int offset,
                                 int length, std::string& out_data);
 
-  ::grpc::Status Write(const std::string& filename, const std::string& data,
-                       size_t offset);
+  ::grpc::Status WriteFile(const std::string& file_name,
+                           const std::string& data, size_t offset);
+
+  ::grpc::Status Read(const std::string& file_name, int offset, int length,
+                      std::string& out_data);
 
  private:
   std::unique_ptr<ClientMasterCommunicator> master_comm_;

@@ -108,7 +108,7 @@ TEST_F(MiniFSEndToEndTest, EndToEndFileCreationAndReadWrite) {
                                  "receive enough Heartbeats";
 
   size_t offset = 0;
-  ::grpc::Status status = client.Write(file_name, write_data, offset);
+  ::grpc::Status status = client.WriteFile(file_name, write_data, offset);
   ASSERT_TRUE(status.ok()) << "Failed to write to ChunkServer!";
 
   // 🌟 新增這段：讀取之前，先去問 Master 這個檔案的第 0 個 Chunk 在哪裡？

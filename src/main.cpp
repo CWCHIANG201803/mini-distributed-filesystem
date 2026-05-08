@@ -74,7 +74,7 @@ void RunClient() {
   std::string data = "Hello, GFS In-Process World!";
   LOG_INFO(">>> Client starts writing data to: " << replica_locations[0]);
   size_t offset = 0;
-  ::grpc::Status status = client.Write(file_name, data, offset);
+  ::grpc::Status status = client.WriteFile(file_name, data, offset);
 
   LOG_INFO(">>> Client starts reading file...");
 
