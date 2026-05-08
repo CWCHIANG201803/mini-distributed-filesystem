@@ -5,8 +5,8 @@ export CC=clang
 export CXX=clang++
 
 # 2. 徹底清空舊檔案
-rm -rf build/
-mkdir build
+# rm -rf build/
+# mkdir build
 
 # 3. 🌟 注入 Debug 模式與 vcpkg 🌟
 # (注意：請確保 CMakeLists.txt 裡沒有 add_link_options("-fuse-ld=lld"))
@@ -16,7 +16,7 @@ cmake -S . -B build \
   -DENABLE_COVERAGE=ON
 
 # 4. 編譯 (Clang 比較省記憶體，你可以試試 -j 2，如果 OOM 再降回 -j 1)
-cmake --build build -j 2
+cmake --build build
 
 # 5. 確保計數器歸零
 find build -name "*.gcda" -delete

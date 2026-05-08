@@ -7,14 +7,19 @@
 // local_file_system.cpp
 LocalFileSystem::LocalFileSystem(const std::string& base_path)
     : base_path_(base_path) {
-  if (!std::filesystem::exists(base_path_)) {
-    std::filesystem::create_directories(base_path_);
+  std::error_code ec;
+  if (!std::filesystem::exists(base_path_, ec)) {
+    std::filesystem::create_directories(base_path_, ec);
+    if (ec) {
+      LOG_ERROR("Failed to create base path: " << ec.message());
+    }
   }
 }
 
 bool LocalFileSystem::CreateNewFile(const fs::path& src, const fs::path& dest) {
   LOG_INFO("Create a new file " << src.filename() << " in the directory "
                                 << dest.parent_path());
+
   std::ofstream create_file(dest, std::ios::out | std::ios::binary);
   if (!create_file) {
     LOG_ERROR("Unable to create the file " << dest);
@@ -24,21 +29,21 @@ bool LocalFileSystem::CreateNewFile(const fs::path& src, const fs::path& dest) {
 }
 
 bool LocalFileSystem::CopyFile(const fs::path& src, const fs::path& dest) {
-  if (!fs::exists(src)) {
+  std::error_code ec;
+  if (!fs::exists(src, ec)) {
     LOG_ERROR("The source path " << src << " does not exist!");
     return false;
   }
 
-  if (!fs::exists(dest.parent_path())) {
+  if (!fs::exists(dest.parent_path(), ec)) {
     LOG_INFO("The destination directory " << dest.parent_path()
                                           << " does not exist!");
-    if (!fs::create_directories(dest.parent_path())) {
+    if (!fs::create_directories(dest.parent_path(), ec)) {
       LOG_INFO("Unable to create the directory " << dest.parent_path());
       return false;
     }
   }
 
-  std::error_code ec;
   fs::copy_file(src, dest, fs::copy_options::skip_existing, ec);
   if (ec) {
     LOG_ERROR("Failed to copy file: " << ec.message());
@@ -55,9 +60,9 @@ bool LocalFileSystem::WriteFile(const std::string& chunk_handle, int offset,
   fs::path dest = fs::path(path);
   fs::path parent_dir = dest.parent_path();
 
+  std::error_code ec;  // 🛡️ 準備好護身符
   // 1. Safely create the directory.
-  if (!fs::exists(parent_dir)) {
-    std::error_code ec;
+  if (!fs::exists(parent_dir, ec)) {
     if (!fs::create_directories(parent_dir, ec)) {
       LOG_ERROR("Unable to create the directory "
                 << parent_dir << ", reason: " << ec.message());
@@ -66,7 +71,7 @@ bool LocalFileSystem::WriteFile(const std::string& chunk_handle, int offset,
   }
 
   // 2. If the file does not exist, create an empty file.
-  if (!fs::exists(dest)) {
+  if (!fs::exists(dest, ec)) {
     LOG_INFO("Create a new file " << dest.filename() << " in the directory "
                                   << parent_dir);
     std::ofstream create_file(dest, std::ios::out | std::ios::binary);
@@ -99,8 +104,9 @@ bool LocalFileSystem::WriteFile(const std::string& chunk_handle, int offset,
 
 bool LocalFileSystem::ReadChunkData(const std::string& chunk_handle, int offset,
                                     int length, std::string& out_data) {
+  std::error_code ec;
   std::string path = GetFullPath(chunk_handle);
-  if (!fs::exists(path)) {
+  if (!fs::exists(path, ec)) {
     LOG_ERROR("the chunk handle " << chunk_handle << "does not exist!");
     return false;
   }
@@ -113,7 +119,20 @@ bool LocalFileSystem::ReadChunkData(const std::string& chunk_handle, int offset,
   // prepare a container loading the result.
   out_data.resize(length);
   file.seekg(offset, std::ios::beg);
+
+  // 🛡️ 防禦 1：如果 seekg 就失敗了 (例如 offset 超出檔案極限)
+  if (file.fail()) {
+    LOG_ERROR("Seek to offset " << offset << " failed in " << path);
+    return false;
+  }
+
   file.read(&out_data[0], length);
+
+  // 🛡️ 防禦 2：如果甚麼都沒讀到 (例如剛好在 EOF)
+  if (file.gcount() == 0 && length > 0) {
+    LOG_ERROR("Read 0 bytes. Offset " << offset << " might be beyond EOF.");
+    return false;
+  }
 
   if (file.bad()) {
     LOG_ERROR("Error occurred while reading data from " << path);
@@ -128,4 +147,9 @@ bool LocalFileSystem::ReadChunkData(const std::string& chunk_handle, int offset,
   LOG_INFO("\"\"\"");
 
   return true;
+}
+
+std::string LocalFileSystem::GetFullPath(
+    const std::string& chunk_handle) const {
+  return base_path_ + "/" + chunk_handle;
 }

@@ -20,9 +20,7 @@ class LocalFileSystem : public IFileSystem {
  private:
   std::string base_path_;
   // 輔助函數：幫我們把 Handle 轉成絕對路徑
-  std::string GetFullPath(const std::string& chunk_handle) const {
-    return base_path_ + "/" + chunk_handle;
-  }
+  std::string GetFullPath(const std::string& chunk_handle) const;
 };
 
 #endif  // GFS_LITE_LOCAL_FILE_SYSTEM_H_
