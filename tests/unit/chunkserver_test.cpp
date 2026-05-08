@@ -6,6 +6,8 @@
 #include <fstream>
 
 #include "chunk_server.h"
+#include "common/constants.h"
+#include "common/utils.h"
 #include "file_system.h"
 #include "logger.h"
 #include "mocks/mock_chunkserver_communicators.h"
@@ -15,26 +17,28 @@ using ::testing::DoAll;
 using ::testing::Return;
 using ::testing::SetArgReferee;
 
-// ===================================================================
-// 2. Test Fixture
-// Start a "mini fake Server" here so ChunkServer can connect to it
-// ===================================================================
+// ========= ChunkServerTest Start =========
 class ChunkServerTest : public ::testing::Test {
  protected:
   std::unique_ptr<mini_fs::ChunkServer> chunk_server_;
 
-  void SetUp() override { Logger::enable_info = false; }
+  void SetUp() override {
+    Logger::enable_info = false;
+    Logger::enable_error = false;
+    auto mock_comm = std::make_unique<MockChunkServerMasterCommunicator>();
+    // 把 Raw Pointer 存到成員變數，方便各個 TEST_F 使用
+    mock_master_comm_ = mock_comm.get();
+    chunk_server_ = std::make_unique<mini_fs::ChunkServer>(
+        std::move(mock_comm), "127.0.0.1:50051", nullptr);
+  }
+  MockChunkServerMasterCommunicator* mock_master_comm_;
 };
 
-// ===================================================================
-// 3. Actual Test Cases
-// ===================================================================
 TEST_F(ChunkServerTest, SendHeartbeatSuccessfully) {
   // [Arrange: write script]
 
-  auto mock_comm = std::make_unique<MockChunkServerMasterCommunicator>();
-
-  EXPECT_CALL(*mock_comm, SendHeartbeat(testing::_, testing::_, testing::_))
+  EXPECT_CALL(*mock_master_comm_,
+              SendHeartbeat(testing::_, testing::_, testing::_))
       .Times(1)
       .WillOnce([](::grpc::ClientContext* context,  // 🌟 改成 ClientContext
                    const ::mini_fs::HeartbeatRequest&
@@ -42,7 +46,7 @@ TEST_F(ChunkServerTest, SendHeartbeatSuccessfully) {
                    ::mini_fs::HeartbeatReply* response) {
         // Verify if ChunkServer obediently sends its own ID over
         // 注意：因為現在 request 是參考，所以要用 . 而不是 ->
-        EXPECT_EQ(request.chunkserver_id(), "192.168.1.100:50051");
+        EXPECT_EQ(request.chunkserver_id(), "127.0.0.1:50051");
 
         // Stand-in acting: set return value, pretend Master handled it
         // successfully
@@ -50,15 +54,84 @@ TEST_F(ChunkServerTest, SendHeartbeatSuccessfully) {
         return ::grpc::Status::OK;
       });
 
-  chunk_server_ = std::make_unique<mini_fs::ChunkServer>(
-      std::move(mock_comm), "192.168.1.100:50051", nullptr);
-
   // [Act: start run the target]
   bool result = chunk_server_->SendHeartbeatOnce();
 
   // [Assert: verify result]
   EXPECT_TRUE(result);  // should receive true
 }
+
+TEST_F(ChunkServerTest, PushData_IncompleteRequest_ReturnsInvalidArgument) {
+  mini_fs::PushDataRequest req;
+  // 故意什麼都不設定，或只設定一半
+  req.set_chunk_handle("ch-123");
+  // 故意漏掉 data_id
+
+  mini_fs::PushDataReply rep;
+  ::grpc::ServerContext context;
+
+  ::grpc::Status status = chunk_server_->PushData(&context, &req, &rep);
+
+  EXPECT_FALSE(status.ok());
+  EXPECT_EQ(status.error_code(), ::grpc::StatusCode::INVALID_ARGUMENT);
+  EXPECT_FALSE(rep.success());
+}
+
+// Testing: padding very large chunk of data malickously (defensive testing)
+TEST_F(ChunkServerTest, PushData_OversizedData_ReturnsOutOfRange) {
+  mini_fs::PushDataRequest req;
+  req.set_chunk_handle("ch-123");
+  req.set_data_id("data-123");
+
+  // 產生一個比 kChunkSize (假設為 64MB) 還大 1 Byte 的字串
+  // 註：如果你的測試環境記憶體不夠，這裡可以改成 kChunkSize + 1
+  req.set_data(std::string(kChunkSize + 1, 'X'));
+
+  mini_fs::PushDataReply rep;
+  ::grpc::ServerContext context;
+
+  ::grpc::Status status = chunk_server_->PushData(&context, &req, &rep);
+
+  EXPECT_FALSE(status.ok());
+  EXPECT_EQ(status.error_code(), ::grpc::StatusCode::OUT_OF_RANGE);
+  EXPECT_FALSE(rep.success());
+}
+
+// 測試 3：WriteChunk 找不到提貨單 (Staging Buffer 中沒有資料)
+TEST_F(ChunkServerTest, WriteChunk_DataNotFound_ReturnsNotFound) {
+  mini_fs::WriteChunkRequest req;
+  req.set_chunk_handle("ch-999");
+  req.set_data_id("ghost-data-id");  // 暫存區絕對沒有這個 ID
+  req.set_offset(0);
+
+  mini_fs::WriteChunkReply rep;
+  ::grpc::ServerContext context;
+
+  // 直接呼叫 WriteChunk (沒有事先 PushData)
+  ::grpc::Status status = chunk_server_->WriteChunk(&context, &req, &rep);
+
+  EXPECT_FALSE(status.ok());
+  EXPECT_EQ(status.error_code(), ::grpc::StatusCode::NOT_FOUND);
+}
+
+// 測試 4：Heartbeat 遇到 Master 當機時的處理
+TEST_F(ChunkServerTest, SendHeartbeatOnce_FailsWhenMasterDown) {
+  mini_fs::HeartbeatRequest req;
+  mini_fs::HeartbeatReply rep;
+
+  EXPECT_CALL(*mock_master_comm_,
+              SendHeartbeat(testing::_, testing::_, testing::_))
+      .WillOnce(testing::Return(
+          ::grpc::Status(::grpc::StatusCode::UNAVAILABLE, "Master is dead")));
+
+  // 執行心跳發送
+  bool success = chunk_server_->SendHeartbeatOnce();
+
+  // 驗證 ChunkServer 應該優雅地回傳 false，而不是直接 Crash
+  EXPECT_FALSE(success);
+}
+
+// ========= ChunkServerTest End =========
 
 // 1. 製造假硬碟 (MockFileSystem)
 class MockFileSystem : public IFileSystem {
@@ -72,6 +145,7 @@ class MockFileSystem : public IFileSystem {
               (override));
 };
 
+// ========= ChunkServerWriteTest Start =========
 // 2. 測試治具
 class ChunkServerWriteTest : public ::testing::Test {
  protected:
@@ -125,6 +199,9 @@ TEST_F(ChunkServerWriteTest, WriteNewChunkSuccessfully) {
   EXPECT_EQ(write_rep.bytes_written(), 10);
 }
 
+// ========= ChunkServerWriteTest End =========
+
+// ========= ChunkServerReadTest Start =========
 class ChunkServerReadTest : public ::testing::Test {
  protected:
   std::shared_ptr<MockFileSystem> mock_fs_;
@@ -158,3 +235,5 @@ TEST_F(ChunkServerWriteTest, ReadChunkSuccess) {
   EXPECT_TRUE(reply.success());
   EXPECT_EQ(reply.data(), "FakeDataFromMock");
 }
+
+// ========= ChunkServerReadTest End =========

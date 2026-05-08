@@ -7,7 +7,6 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # For code coverage
 option(ENABLE_COVERAGE "Enable code coverage reporting" OFF)
-
 if(ENABLE_COVERAGE)
     message(STATUS "Code coverage is ENABLED")
     # GCC 和 Clang 都通用的 coverage 參數
