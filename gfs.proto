@@ -103,19 +103,3 @@ message PushDataReply {
     int32 bytes_written = 2;
 }
 
-
-
-message WriteAheadLogRecord {
-    enum Action {
-        ACTION_UNKNOWN = 0;
-        ACTION_CREATE_FILE = 1;
-        ACTION_DELETE_FILE = 2;
-    }
-
-    uint64 sequence_number = 1;
-    uint64 timestamp = 2;
-    Action action = 3;
-
-    string file_name = 4;
-    string chunk_handle = 5;
-}
