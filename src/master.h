@@ -11,6 +11,7 @@
 
 #include "gfs.grpc.pb.h"
 #include "namespace_manager.h"
+#include "wal_manager.h"
 
 enum class ServerState { ALIVE, STALE, DEAD };
 
@@ -67,6 +68,7 @@ class Master : public mini_fs::MasterService::Service {
   bool run_background_threads_;
 
   std::unordered_map<std::string, LeaseInfo> chunk_leases_;
+  std::unique_ptr<mini_fs::WALManager> wal_manager_;
 };
 }  // namespace mini_fs
 

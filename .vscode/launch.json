@@ -2,13 +2,13 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Debug Mini DS Test",
+            "name": "Debug Mini DS Unit Test",
             "type": "cppdbg",
             "request": "launch",
             // 這裡指定你要 Debug 的執行檔 (我們剛剛寫的測試)
-            "program": "${workspaceFolder}/build/mini_ds_test",
+            "program": "${workspaceFolder}/build/mini_ds_unit_test",
             "args": [
-                "--gtest_filter=NamespaceManagerTest.PathResolutionTest"
+                // "--gtest_filter=NamespaceManagerTest.PathResolutionTest"
             ],
             "stopAtEntry": false,
             "cwd": "${workspaceFolder}",

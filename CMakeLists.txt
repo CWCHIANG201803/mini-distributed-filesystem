@@ -79,11 +79,11 @@ target_link_libraries(wal_lib
 )
 
 add_executable(chunkserver src/chunk_server_main.cpp src/chunk_server.cpp src/local_file_system.cpp ${PROTO_SRCS} ${GRPC_SRCS})
-target_link_libraries(chunkserver PRIVATE gRPC::grpc++ protobuf::libprotobuf staging_buffer wal_lib)
+target_link_libraries(chunkserver PRIVATE gRPC::grpc++ protobuf::libprotobuf staging_buffer)
 target_include_directories(chunkserver PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 add_executable(master src/master_main.cpp src/master.cpp src/namespace_manager.cpp ${PROTO_SRCS} ${GRPC_SRCS})
-target_link_libraries(master PRIVATE gRPC::grpc++ protobuf::libprotobuf)
+target_link_libraries(master PRIVATE gRPC::grpc++ protobuf::libprotobuf wal_lib)
 target_include_directories(master PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 
@@ -104,14 +104,12 @@ add_executable(mini_ds_unit_test
     tests/unit/client_test.cpp
     tests/unit/command_line_interface_test.cpp
     tests/unit/staging_buffer_test.cpp
-    tests/unit/wal_manager_test.cpp
     src/master.cpp
     src/namespace_manager.cpp
     src/chunk_server.cpp
     src/client.cpp
     src/command_line_interface.cpp
     src/staging_buffer.cpp
-    src/wal_manager.cpp
     ${PROTO_SRCS}
     ${GRPC_SRCS}
 )
@@ -125,6 +123,7 @@ target_link_libraries(mini_ds_unit_test
     protobuf::libprotobuf
     common_lib
     Crc32c::crc32c
+    wal_lib
 )
 target_include_directories(mini_ds_unit_test PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(mini_ds_unit_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -154,7 +153,7 @@ target_link_libraries(mini_ds_main
     gRPC::grpc++
     protobuf::libprotobuf
     common_lib
-    Crc32c::crc32c
+    wal_lib
 )
 
 target_include_directories(mini_ds_main PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
@@ -163,12 +162,14 @@ target_include_directories(mini_ds_main PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 # === integration test===
 add_executable(mini_ds_integration_test
     tests/integration/local_file_system_test.cpp
+    tests/integration/wal_manager_test.cpp
     src/master.cpp
     src/namespace_manager.cpp
     src/chunk_server.cpp
     src/client.cpp
     src/local_file_system.cpp
     src/staging_buffer.cpp
+    src/wal_manager.cpp
     ${PROTO_SRCS}
     ${GRPC_SRCS}
 )
@@ -179,6 +180,7 @@ target_link_libraries(mini_ds_integration_test
     gRPC::grpc++
     protobuf::libprotobuf
     common_lib
+    wal_lib
 )
 target_include_directories(mini_ds_integration_test PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(mini_ds_integration_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -204,6 +206,7 @@ target_link_libraries(mini_ds_system_tests
     gRPC::grpc++
     protobuf::libprotobuf
     common_lib
+    wal_lib
 )
 
 target_include_directories(mini_ds_system_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")

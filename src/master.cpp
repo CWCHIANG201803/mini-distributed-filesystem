@@ -7,8 +7,31 @@
 mini_fs::Master::Master(bool run_background_threads)
     : run_background_threads_(run_background_threads) {
   // LOG_INFO("init the master" );
+
   root_ = std::make_unique<MetadataNode>();
   root_->type = NodeType::DIRECTORY;
+
+  {
+    wal_manager_ =
+        std::make_unique<mini_fs::WALManager>("/tmp/gfs_master/master_wal.log");
+
+    std::vector<mini_fs::WALRecord> records = wal_manager_->ReplayLogs();
+    int count = 0;
+    for (const mini_fs::WALRecord& record : records) {
+      if (record.action() == mini_fs::WALRecord::ACTION_CREATE_FILE) {
+        if (record.file_name().empty()) continue;
+
+        MetadataNode* node = namespace_manager_.FindNode(record.file_name());
+        if (!node) continue;
+
+        if (record.chunk_handle().empty()) continue;
+        node->chunk_handles.push_back(record.chunk_handle());
+        count++;
+      }
+    }
+
+    LOG_INFO("Successfully recovered " << count << " records from WAL.");
+  }
 
   if (run_background_threads_) {
     // 這裡會產生一個新的 thread 物件，並透過 Move Assignment 塞給
@@ -77,8 +100,13 @@ void mini_fs::Master::SweeperLoop() {
     grpc::ServerContext* context, const mini_fs::CreateFileRequest* request,
     mini_fs::CreateFileReply* response) {
   std::string file_name = request->filename();
-  int32_t chunk_index = request->chunkindex();
+  if (file_name.empty()) {
+    response->set_success(false);
+    return ::grpc::Status(::grpc::StatusCode::INVALID_ARGUMENT,
+                          "[Master] File name cannot be empty!");
+  }
 
+  int32_t chunk_index = request->chunkindex();
   if (chunk_index != 0) {
     LOG_ERROR("[Master] CreateFile should start with chunk_index 0");
     response->set_success(false);
@@ -116,6 +144,19 @@ void mini_fs::Master::SweeperLoop() {
   // Generate globally unique chunk ID.
   uint64_t handle = next_chunk_handle_.fetch_add(1);
   std::string handle_str = "ch-" + std::to_string(handle);
+
+  {
+    mini_fs::WALRecord record;
+    record.set_action(mini_fs::WALRecord::ACTION_CREATE_FILE);
+    record.set_chunk_handle(handle_str);
+    record.set_timestamp(static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch())
+            .count()));
+    if (!wal_manager_->AppendLog(record)) {
+      return ::grpc::Status(grpc::StatusCode::INTERNAL, "The disk is full");
+    }
+  }
 
   new_node->chunk_handles.push_back(handle_str);
 

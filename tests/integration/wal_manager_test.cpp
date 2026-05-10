@@ -3,6 +3,8 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
+
+#include "logger.h"
 namespace fs = std::filesystem;
 
 class WALManagerTest : public ::testing::Test {
@@ -13,6 +15,8 @@ class WALManagerTest : public ::testing::Test {
     if (fs::exists(test_log_path_)) {
       fs::remove(test_log_path_);
     }
+    Logger::enable_info = false;
+    Logger::enable_error = false;
   }
 
   void TearDown() override {
