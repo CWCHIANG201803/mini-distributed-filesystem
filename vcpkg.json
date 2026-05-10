@@ -1,10 +1,11 @@
 {
   "name": "gfs-lite",
-  "version": "0.1.0",
+  "version-string": "0.1.0",
   "dependencies": [
     "grpc",
     "protobuf",
     "gtest",
-    "boost-uuid"
+    "boost-uuid",
+    "crc32c"
   ]
 }

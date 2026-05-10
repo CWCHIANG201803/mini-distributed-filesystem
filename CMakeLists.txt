@@ -15,6 +15,7 @@ if(ENABLE_COVERAGE)
 endif()
 
 # 1. 尋找 gRPC 與 Protobuf 套件
+find_package(Crc32c CONFIG REQUIRED)
 find_package(gRPC CONFIG REQUIRED)
 find_package(Protobuf CONFIG REQUIRED)
 find_package(Boost REQUIRED COMPONENTS uuid)
@@ -62,8 +63,23 @@ add_library(common_lib src/common/utils.cpp)
 target_include_directories(common_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(common_lib PUBLIC Boost::uuid)
 
+add_library(wal_lib src/wal_manager.cpp ${PROTO_HDRS})
+
+# 秘訣 2: 告訴編譯器要去 build/ 目錄 (BINARY_DIR) 裡面尋找產生的 wal_record.pb.h
+target_include_directories(wal_lib PUBLIC 
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    "${CMAKE_CURRENT_BINARY_DIR}"  # <--- 就是少了這一行！
+)
+
+# 連結外部套件
+target_link_libraries(wal_lib 
+    PRIVATE 
+        Crc32c::crc32c
+        protobuf::libprotobuf
+)
+
 add_executable(chunkserver src/chunk_server_main.cpp src/chunk_server.cpp src/local_file_system.cpp ${PROTO_SRCS} ${GRPC_SRCS})
-target_link_libraries(chunkserver PRIVATE gRPC::grpc++ protobuf::libprotobuf staging_buffer)
+target_link_libraries(chunkserver PRIVATE gRPC::grpc++ protobuf::libprotobuf staging_buffer wal_lib)
 target_include_directories(chunkserver PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 add_executable(master src/master_main.cpp src/master.cpp src/namespace_manager.cpp ${PROTO_SRCS} ${GRPC_SRCS})
@@ -108,6 +124,7 @@ target_link_libraries(mini_ds_unit_test
     gRPC::grpc++
     protobuf::libprotobuf
     common_lib
+    Crc32c::crc32c
 )
 target_include_directories(mini_ds_unit_test PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(mini_ds_unit_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -137,6 +154,7 @@ target_link_libraries(mini_ds_main
     gRPC::grpc++
     protobuf::libprotobuf
     common_lib
+    Crc32c::crc32c
 )
 
 target_include_directories(mini_ds_main PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
