@@ -18,11 +18,19 @@ mini_fs::Master::Master(std::unique_ptr<IWALManager> wal_manager,
       if (record.action() == mini_fs::WALRecord::ACTION_CREATE_FILE) {
         if (record.file_name().empty()) continue;
 
-        MetadataNode* node = namespace_manager_.FindNode(record.file_name());
+        MetadataNode* node =
+            namespace_manager_.CreateNode(record.file_name(), NodeType::FILE);
         if (!node) continue;
 
         if (record.chunk_handle().empty()) continue;
         node->chunk_handles.push_back(record.chunk_handle());
+        // recover chunk server info. However, this is workaround. We should
+        // enhance in the future!
+        for (int i = 0; i < record.replica_locations_size(); ++i) {
+          chunk_handler_replica_map_[record.chunk_handle()].push_back(
+              record.replica_locations(i));
+        }
+
         count++;
       }
     }
@@ -149,11 +157,17 @@ void mini_fs::Master::SweeperLoop() {
   {
     mini_fs::WALRecord record;
     record.set_action(mini_fs::WALRecord::ACTION_CREATE_FILE);
+    record.set_file_name(file_name);
     record.set_chunk_handle(handle_str);
+    // fix integration test!
+    for (const auto& loc : alive_servers) {
+      record.add_replica_locations(loc);
+    }
     record.set_timestamp(static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now().time_since_epoch())
             .count()));
+
     if (!wal_manager_->AppendLog(record)) {
       return ::grpc::Status(grpc::StatusCode::INTERNAL, "The disk is full");
     }
@@ -230,6 +244,7 @@ void mini_fs::Master::SweeperLoop() {
       response->add_secondary_locations(secondary_ip);
     }
   }
+  response->set_success(true);
 
   return ::grpc::Status::OK;
 }

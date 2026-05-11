@@ -48,6 +48,15 @@ TEST_F(MasterIntegrationTest, CrashAndRecoverSuccessfully) {
   {
     mini_fs::Master master(test_wal_path);
 
+    // 🌟 核心修正：手動註冊 3 台 ChunkServer 繞過副本檢查
+    for (int i = 0; i < 3; ++i) {
+      ::grpc::ServerContext hb_ctx;
+      mini_fs::HeartbeatRequest hb_req;
+      mini_fs::HeartbeatReply hb_rep;
+      hb_req.set_chunkserver_id("127.0.0.1:5005" + std::to_string(i));
+      master.SendHeartbeat(&hb_ctx, &hb_req, &hb_rep);
+    }
+
     // 模擬 Client 發送 RPC 建立檔案
     ::grpc::ServerContext context1;
     mini_fs::CreateFileRequest req1;
@@ -65,7 +74,16 @@ TEST_F(MasterIntegrationTest, CrashAndRecoverSuccessfully) {
   // ==========================================
   {
     // 重啟時，建構子內部應該會呼叫 wal_manager_->ReplayLogs()
-    mini_fs::Master master_reboot(test_wal_path);
+    mini_fs::Master master_reboot(test_wal_path, false);
+
+    // 🌟 必須重新 Heartbeat，Master 才會知道這幾台機器還活著
+    for (int i = 0; i < 3; ++i) {
+      ::grpc::ServerContext hb_ctx;
+      mini_fs::HeartbeatRequest hb_req;
+      mini_fs::HeartbeatReply hb_rep;
+      hb_req.set_chunkserver_id("127.0.0.1:5005" + std::to_string(i));
+      master_reboot.SendHeartbeat(&hb_ctx, &hb_req, &hb_rep);
+    }
 
     // 模擬 Client 去問剛剛建立的檔案在哪裡
     ::grpc::ServerContext context2;
@@ -75,7 +93,8 @@ TEST_F(MasterIntegrationTest, CrashAndRecoverSuccessfully) {
     mini_fs::GetChunkLocationReply rep2;
 
     // 如果系統有確實從 WAL 恢復，這個 RPC 就會回傳成功！
-    master_reboot.GetChunkLocation(&context2, &req2, &rep2);
+    ::grpc::Status status =
+        master_reboot.GetChunkLocation(&context2, &req2, &rep2);
 
     EXPECT_TRUE(rep2.success());
     EXPECT_FALSE(rep2.chunk_handle().empty());

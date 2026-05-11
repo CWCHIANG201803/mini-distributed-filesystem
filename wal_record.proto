@@ -16,4 +16,5 @@ message WALRecord {
 
     string file_name = 4;
     string chunk_handle = 5;
+    repeated string replica_locations = 6;
 }
