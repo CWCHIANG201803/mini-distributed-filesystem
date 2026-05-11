@@ -163,6 +163,7 @@ target_include_directories(mini_ds_main PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 add_executable(mini_ds_integration_test
     tests/integration/local_file_system_test.cpp
     tests/integration/wal_manager_test.cpp
+    tests/integration/master_integration_test.cpp
     src/master.cpp
     src/namespace_manager.cpp
     src/chunk_server.cpp

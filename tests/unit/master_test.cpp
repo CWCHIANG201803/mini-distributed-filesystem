@@ -1,9 +1,17 @@
 #include "master.h"
 
+#include <gmock/gmock.h>
 #include <grpcpp/grpcpp.h>
 #include <gtest/gtest.h>
 
+#include "iwal_manager.h"
 #include "logger.h"
+
+class MockWALManager : public IWALManager {
+ public:
+  MOCK_METHOD(bool, AppendLog, (const mini_fs::WALRecord& record), (override));
+  MOCK_METHOD(std::vector<mini_fs::WALRecord>, ReplayLogs, (), (override));
+};
 
 // Test Fixture class for MasterService
 class MasterServiceTest : public ::testing::Test {
@@ -16,7 +24,7 @@ class MasterServiceTest : public ::testing::Test {
   mini_fs::CreateFileReply reply_;
 
   // Use constructor to change state
-  MasterServiceTest() : master_(false) {}
+  MasterServiceTest() : master_(std::make_unique<MockWALManager>(), false) {}
 
   // SetUp() runs automatically before each TEST_F
   void SetUp() override {

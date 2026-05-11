@@ -4,17 +4,14 @@
 
 #include "logger.h"
 
-mini_fs::Master::Master(bool run_background_threads)
-    : run_background_threads_(run_background_threads) {
-  // LOG_INFO("init the master" );
-
+mini_fs::Master::Master(std::unique_ptr<IWALManager> wal_manager,
+                        bool run_background_threads)
+    : wal_manager_(std::move(wal_manager)),
+      run_background_threads_(run_background_threads) {
   root_ = std::make_unique<MetadataNode>();
   root_->type = NodeType::DIRECTORY;
 
   {
-    wal_manager_ =
-        std::make_unique<mini_fs::WALManager>("/tmp/gfs_master/master_wal.log");
-
     std::vector<mini_fs::WALRecord> records = wal_manager_->ReplayLogs();
     int count = 0;
     for (const mini_fs::WALRecord& record : records) {
@@ -40,6 +37,10 @@ mini_fs::Master::Master(bool run_background_threads)
     LOG_INFO("[Master] Background sweeper thread started.");
   }
 }
+// delegate to the underlying constructor
+mini_fs::Master::Master(const std::string& wal_path,
+                        bool run_background_threads)
+    : Master(std::make_unique<WALManager>(wal_path), run_background_threads) {}
 
 mini_fs::Master::~Master() {
   is_running_ = false;

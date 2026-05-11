@@ -34,7 +34,10 @@ class Master : public mini_fs::MasterService::Service {
   friend class ::MasterServiceTest;
 
  public:
-  Master(bool run_background_threads = true);
+  Master(std::unique_ptr<IWALManager> wal_manager,
+         bool run_background_threads = true);
+  Master(const std::string& wal_path = "/tmp/gfs_master.log",
+         bool run_background_threads = true);
   ~Master();
   ::grpc::Status SendHeartbeat(::grpc::ServerContext* context,
                                const ::mini_fs::HeartbeatRequest* request,
@@ -68,7 +71,7 @@ class Master : public mini_fs::MasterService::Service {
   bool run_background_threads_;
 
   std::unordered_map<std::string, LeaseInfo> chunk_leases_;
-  std::unique_ptr<mini_fs::WALManager> wal_manager_;
+  std::unique_ptr<IWALManager> wal_manager_;
 };
 }  // namespace mini_fs
 
