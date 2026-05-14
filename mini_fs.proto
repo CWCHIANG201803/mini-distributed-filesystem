@@ -1,0 +1,25 @@
+syntax = "proto3";
+
+package mini_fs;
+
+// ===================================================================
+//                        MASTER NODE API
+// ===================================================================
+
+// Define RPC service interface provided by Master
+service MasterService {
+    rpc SendHeartbeat (HeartbeatRequest) returns (HeartbeatReply) {}
+}
+
+// ChunkServer sends to Master
+message HeartbeatRequest {
+    string chunkserver_id = 1;      // Unique identifier for ChunkServer (typically IP:Port)
+    int64 total_space = 2;          // Total capacity of the node (Bytes)
+    int64 used_space = 3;           // Used capacity of the node (Bytes)
+}
+
+// Master replies to ChunkServer
+message HeartbeatReply {
+    bool success = 1;               // Whether Master successfully received and updated the status
+    // note: can add command to chunkserver (like, delete garbage chunk)
+}
