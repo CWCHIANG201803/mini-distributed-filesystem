@@ -1,0 +1,16 @@
+version: '3.8'
+
+services:
+  # 第一階段我們先定義一個基礎服務，用來驗證編譯與執行
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: minifs-core:v0.1
+    container_name: minifs-starter
+    # 因為目前 main.cpp 可能只是印出 Hello World 就結束了
+    # 這裡可以確保我們能看到輸出
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"

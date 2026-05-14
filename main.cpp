@@ -2,6 +2,6 @@
 
 int main()
 {
-    std::cout << "Hello, project" << std::endl;
+    std::cout << "Hello, project " << std::endl;
     return 0;
 }

@@ -1,0 +1,39 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Debug MiniFs Test",
+            "type": "cppdbg",
+            "request": "launch",
+            // 這裡指定你要 Debug 的執行檔 (我們剛剛寫的測試)
+            "program": "${workspaceFolder}/build/minifs_test",
+            "args": [
+                "--gtest_filter=NamespaceManagerTest.PathResolutionTest"
+            ],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}",
+            "environment": [],
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "setupCommands": [
+                {
+                    "description": "開啟 GDB 的漂亮印表機 (讓你把 vector/map 看得很清楚)",
+                    "text": "-enable-pretty-printing",
+                    "ignoreFailures": true
+                }
+            ]
+        },
+        {
+            "name": "Debug Master Server",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/master",
+            "args": [],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}",
+            "environment": [],
+            "externalConsole": false,
+            "MIMode": "gdb"
+        }
+    ]
+}
