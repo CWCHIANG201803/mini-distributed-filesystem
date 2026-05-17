@@ -39,6 +39,25 @@ add_executable(master src/master.cpp src/master_main.cpp ${PROTO_SRC} ${GRPC_SRC
 target_link_libraries(master PRIVATE gRPC::grpc++ protobuf::libprotobuf)
 target_include_directories(master PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
-
-
 add_executable(main main.cpp)
+
+
+enable_testing()
+
+# find gtest package
+find_package(GTest CONFIG REQUIRED)
+
+# 3. 建立測試用的執行檔 (假設我們等下把測試代碼放在 tests 資料夾裡)
+add_executable(mini_fs_test tests/master_test.cpp src/master.cpp ${PROTO_SRC} ${GRPC_SRC})
+
+# 4. 連結 gtest 函式庫，以及原本的 gRPC 依賴
+target_link_libraries(mini_fs_test PRIVATE
+    GTest::gtest
+    GTest::gtest_main
+    gRPC::grpc++
+    protobuf::libprotobuf
+)
+target_include_directories(mini_fs_test PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
+
+# 5. 註冊測試給 CTest (CMake 內建的測試跑者)
+add_test(NAME GfsLiteTests COMMAND mini_fs_test)
