@@ -1,5 +1,11 @@
 {
     "name": "minifs",
     "version-string": "0.1.0",
-    "dependencies": []
+    "dependencies": [
+        "grpc",
+        "protobuf",
+        "gtest",
+        "boost-uuid",
+        "crc32c"
+    ]
 }
