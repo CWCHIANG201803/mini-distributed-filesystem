@@ -28,13 +28,17 @@ add_custom_command(
     DEPENDS "${PROTO_FILE}"
 )
 
-# 4. 把生成的 proto C++ 原始碼一起編譯進執行檔
-add_executable(chunkserver main.cpp ${PROTO_SRC} ${GRPC_SRC})
-
-# 5. 連結必要的函式庫
+# generate executable
+add_executable(chunkserver src/chunkserver.cpp src/chunkserver_main.cpp ${PROTO_SRC} ${GRPC_SRC})
+# link required libraries
 target_link_libraries(chunkserver PRIVATE gRPC::grpc++ protobuf::libprotobuf)
-
-# 6. 把 build 資料夾加到 include 路徑，這樣 main.cpp 才能 #include "gfs.grpc.pb.h"
+# add build to search path so that #include "mini_fs.grpc.pb.h" can work
 target_include_directories(chunkserver PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+
+add_executable(master src/master.cpp src/master_main.cpp ${PROTO_SRC} ${GRPC_SRC})
+target_link_libraries(master PRIVATE gRPC::grpc++ protobuf::libprotobuf)
+target_include_directories(master PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+
+
 
 add_executable(main main.cpp)
