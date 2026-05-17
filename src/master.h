@@ -5,6 +5,7 @@
 
 #include "mini_fs.grpc.pb.h"
 
+namespace mini_fs {
 class Master : public mini_fs::MasterService::Service {
  public:
   Master();
@@ -16,3 +17,4 @@ class Master : public mini_fs::MasterService::Service {
   std::unordered_map<std::string, int> chunkServerInfo_;
   std::shared_mutex mtx_;
 };
+}  // namespace mini_fs

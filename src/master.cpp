@@ -2,6 +2,8 @@
 
 #include <thread>
 
+using namespace mini_fs;
+
 Master::Master() { std::cout << "init the master" << std::endl; }
 
 ::grpc::Status Master::SendHeartbeat(::grpc::ServerContext* context,
