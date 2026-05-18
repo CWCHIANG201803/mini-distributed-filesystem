@@ -23,13 +23,36 @@ std::vector<std::string> NamespaceManager::SplitPath(const std::string& path) {
 
 MetadataNode* NamespaceManager::FindNode(const std::string& path) {
   std::shared_lock<std::shared_mutex> lock(tree_mtx_);
-  // TODO: 實作向下尋找邏輯
-  return nullptr;
+  std::vector<std::string> tokens = SplitPath(path);
+
+  MetadataNode* curNode = root_.get();
+  int n = tokens.size();
+  for (int idx = 0; idx < n; ++idx) {
+    std::string token = tokens[idx];
+    if (!curNode->children.count(token)) return nullptr;
+
+    curNode = curNode->children.at(token).get();
+  }
+
+  return curNode;
 }
 
 MetadataNode* NamespaceManager::CreateNode(const std::string& path,
                                            NodeType type) {
   std::unique_lock<std::shared_mutex> lock(tree_mtx_);
-  // TODO: 實作自動建立路徑與節點邏輯
-  return nullptr;
+  std::vector<std::string> tokens = SplitPath(path);
+
+  MetadataNode* curNode = root_.get();
+  int n = tokens.size();
+  for (int idx = 0; idx < n; ++idx) {
+    std::string token = tokens[idx];
+    if (!curNode->children.count(token)) {
+      curNode->children.insert({token, std::make_unique<MetadataNode>()});
+      curNode->children.at(token)->type =
+          (idx == n - 1) ? type : NodeType::DIRECTORY;
+    }
+    curNode = curNode->children.at(token).get();
+  }
+
+  return curNode;
 }
