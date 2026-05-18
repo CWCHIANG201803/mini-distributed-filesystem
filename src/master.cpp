@@ -8,6 +8,8 @@ using namespace mini_fs;
 
 Master::Master() : sweeper_thread_(&Master::SweeperLoop, this) {
   LOG_INFO("Init the master");
+  root_ = std::make_unique<MetadataNode>();
+  root_->type = NodeType::DIRECTORY;
 }
 
 Master::~Master() {

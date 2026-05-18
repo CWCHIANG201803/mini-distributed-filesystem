@@ -7,6 +7,7 @@
 #include <unordered_map>
 
 #include "mini_fs.grpc.pb.h"
+#include "namespace_manager.h"
 
 namespace mini_fs {
 
@@ -33,6 +34,11 @@ class Master : public mini_fs::MasterService::Service {
 
   std::thread sweeper_thread_;
   void SweeperLoop();
+
+  std::unique_ptr<MetadataNode> root_;
+  std::shared_mutex tree_mtx_;
+
+  NamespaceManager namespace_manager_;
 };
 
 }  // namespace mini_fs
