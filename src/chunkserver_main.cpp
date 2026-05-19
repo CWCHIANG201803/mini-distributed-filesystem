@@ -1,6 +1,7 @@
 #include <iostream>
 
 #include "chunkserver.h"
+#include "utils/logger.h"
 
 using namespace mini_fs;
 int main() {
@@ -9,6 +10,6 @@ int main() {
   ChunkServer chunkServer(channel);
   chunkServer.Start();
 
-  std::cout << "Hello, project " << std::endl;
+  LOG_INFO("Hello, project ");
   return 0;
 }
