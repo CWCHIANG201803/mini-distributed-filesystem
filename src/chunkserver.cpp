@@ -1,15 +1,17 @@
 #include "chunkserver.h"
 
 #include <thread>
+
+#include "utils/logger.h"
 using namespace mini_fs;
 
 ChunkServer::ChunkServer(std::shared_ptr<grpc::Channel> channel)
     : stub_(mini_fs::MasterService::NewStub(channel)) {
-  std::cout << "init the chunk server" << std::endl;
+  LOG_INFO("Init the chunk server");
 }
 
 void ChunkServer::Start() {
-  std::cout << "run start to send heartbeat msg!" << std::endl;
+  LOG_INFO("run start to send heartbeat msg!");
   while (true) {
     ::grpc::ClientContext context;
     mini_fs::HeartbeatRequest req;
@@ -18,12 +20,11 @@ void ChunkServer::Start() {
     mini_fs::HeartbeatReply rep;
     ::grpc::Status status = stub_->SendHeartbeat(&context, req, &rep);
     if (!status.ok()) {
-      std::cout << "fail to connect to the master! Retrying in 5s..."
-                << std::endl;
+      LOG_INFO("fail to connect to the master! Retrying in 5s...");
       std::this_thread::sleep_for(std::chrono::seconds(5));
       continue;
     }
-    std::cout << "Heartbeat sent successfully!" << std::endl;
+    LOG_INFO("Heartbeat sent successfully!");
 
     std::this_thread::sleep_for(std::chrono::seconds(5));
   }

@@ -2,10 +2,12 @@
 
 #include <thread>
 
+#include "utils/logger.h"
+
 using namespace mini_fs;
 
 Master::Master() : sweeper_thread_(&Master::SweeperLoop, this) {
-  std::cout << "init the master" << std::endl;
+  LOG_INFO("Init the master");
 }
 
 Master::~Master() {
@@ -51,7 +53,7 @@ void Master::SweeperLoop() {
 ::grpc::Status Master::SendHeartbeat(::grpc::ServerContext* context,
                                      const ::mini_fs::HeartbeatRequest* request,
                                      ::mini_fs::HeartbeatReply* response) {
-  std::cout << "get chunk server :" << request->chunkserver_id() << std::endl;
+  LOG_INFO("Get chunk server :" << request->chunkserver_id());
   // the request comes from the chunk server
   {
     std::unique_lock<std::shared_mutex> lock(mtx_);

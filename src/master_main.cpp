@@ -1,6 +1,7 @@
 #include <iostream>
 
 #include "master.h"
+#include "utils/logger.h"
 
 using namespace mini_fs;
 
@@ -22,7 +23,7 @@ int main() {
 
   // 4. Start the server
   std::unique_ptr<grpc::Server> server(builder.BuildAndStart());
-  std::cout << "Master server listening on " << server_address << std::endl;
+  LOG_INFO("Master server listening on " << server_address);
 
   // 5. The main thread will be blocked until the server is shut down manually
   server->Wait();

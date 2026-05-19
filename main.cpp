@@ -1,7 +1,8 @@
 #include <iostream>
 
-int main()
-{
-    std::cout << "Hello, project " << std::endl;
-    return 0;
+#include "utils/logger.h"
+
+int main() {
+  LOG_INFO("Hello, project");
+  return 0;
 }
