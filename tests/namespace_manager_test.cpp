@@ -2,6 +2,8 @@
 
 #include <gtest/gtest.h>
 
+#include "utils/logger.h"
+
 using namespace mini_fs;
 
 // Test Fixture for NamespaceManager
@@ -13,6 +15,8 @@ class NamespaceManagerTest : public ::testing::Test {
   // SetUp is called before each TEST_F execution.
   void SetUp() override {
     // NamespaceManager constructor initializes an empty root_ automatically.
+    Logger::enable_info = false;
+    Logger::enable_error = false;
   }
 };
 
