@@ -25,8 +25,7 @@ void Master::SweeperLoop() {
     {
       std::unique_lock<std::shared_mutex> lock(mtx_);
 
-      for (auto it = chunkServerInfo_.begin(); it != chunkServerInfo_.end();
-           it++) {
+      for (auto it = chunkServerInfo_.begin(); it != chunkServerInfo_.end();) {
         auto& info = it->second;
         auto duration =
             std::chrono::duration_cast<std::chrono::seconds>(
@@ -45,7 +44,8 @@ void Master::SweeperLoop() {
             info.state == ServerState::DEAD) {
           // delete the dead server and move to the next legal target
           it = chunkServerInfo_.erase(it);
-          continue;
+        } else {
+          it++;
         }
       }
     }
@@ -65,5 +65,52 @@ void Master::SweeperLoop() {
 
   response->set_success(true);
 
+  return ::grpc::Status::OK;
+}
+
+::grpc::Status Master::CreateFile(grpc::ServerContext* context,
+                                  const ::mini_fs::CreateFileRequest* request,
+                                  ::mini_fs::CreateFileReply* response) {
+  std::string fileName = request->filename();
+  MetadataNode* newNode =
+      namespace_manager_.CreateNode(fileName, NodeType::FILE);
+  if (!newNode) {
+    response->set_success(false);
+    return ::grpc::Status::OK;
+  }
+
+  // Pick out servers alive
+  std::vector<std::string> aliveServers;
+  {
+    std::unique_lock<std::shared_mutex> lock(mtx_);
+    for (auto& [id, serverInfo] : chunkServerInfo_) {
+      if (serverInfo.state == ServerState::ALIVE) aliveServers.push_back(id);
+    }
+  }
+
+  // confirm if the alive server is enough
+  if (aliveServers.size() < 3) {
+    LOG_WARN("[Master] Warning: The available ChunkServer is not enough ("
+             << aliveServers.size() << "/3)");
+    response->set_success(false);
+    return ::grpc::Status::OK;
+  }
+
+  // generate the globally unique id for the chunk.
+  uint64_t handle = nextChunkHandle_.fetch_add(1);
+  std::string handleStr = "ch-" + std::to_string(handle);
+
+  newNode->chunk_handles.push_back(handleStr);
+
+  // setup response
+  response->set_success(true);
+  response->set_chunk_handle(handleStr);
+
+  for (int idx = 0; idx < aliveServers.size(); ++idx) {
+    response->add_replica_locations(aliveServers[idx]);
+  }
+  LOG_INFO("[Master] The flie "
+           << fileName
+           << " has been successfully created, allocated Chunk: " << handleStr);
   return ::grpc::Status::OK;
 }
