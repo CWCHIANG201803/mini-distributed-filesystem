@@ -1,8 +1,156 @@
 #include "local_file_system.h"
 
-using namespace mini_fs;
+#include <fstream>
 
-bool LocalFileSystem::WriteFile(const std::string& path, int offset,
+#include "utils/logger.h"
+
+using namespace mini_fs;
+namespace fs = std::filesystem;
+
+LocalFileSystem::LocalFileSystem(const std::string& base_path)
+    : base_path_(base_path) {
+  std::error_code ec;
+  if (!std::filesystem::exists(base_path_, ec)) {
+    std::filesystem::create_directories(base_path_, ec);
+    if (ec) {
+      LOG_ERROR("Failed to create base path: " << ec.message());
+    }
+  }
+}
+
+bool LocalFileSystem::CreateNewFile(const fs::path& src, const fs::path& des) {
+  LOG_INFO("Create a new file " << src.filename() << " in the directory "
+                                << des.parent_path());
+  std::ofstream createFile(des, std::ios::out | std::ios::binary);
+  if (!createFile) {
+    LOG_ERROR("Unable to create the file " << des);
+    return false;
+  }
+  return true;
+}  // namespace std::filesystem
+
+bool LocalFileSystem::CopyFile(const fs::path& src, const fs::path& dest) {
+  std::error_code ec;
+  if (!fs::exists(src, ec)) {
+    LOG_ERROR("The source path " << src << " does not exist!");
+    return false;
+  }
+
+  if (!fs::exists(dest.parent_path(), ec)) {
+    LOG_INFO("The destination directory " << dest.parent_path()
+                                          << " does not exist!");
+    if (!fs::create_directories(dest.parent_path(), ec)) {
+      LOG_INFO("Unable to create the directory " << dest.parent_path());
+      return false;
+    }
+  }
+
+  fs::copy_file(src, dest, fs::copy_options::skip_existing, ec);
+  if (ec) {
+    LOG_ERROR("Failed to copy file: " << ec.message());
+    return false;
+  }
+
+  return true;
+}
+
+bool LocalFileSystem::WriteFile(const std::string& chunk_handle, int offset,
                                 const std::string& data) {
-  return false;
+  // Path should be a complete storage path, e.g., "/tmp/gfs_chunks/chunk-1001".
+  std::string path = GetFullPath(chunk_handle);
+  fs::path dest = fs::path(path);
+  fs::path parent_dir = dest.parent_path();
+
+  std::error_code ec;  // 🛡️ 準備好護身符
+  // 1. Safely create the directory.
+  if (!fs::exists(parent_dir, ec)) {
+    if (!fs::create_directories(parent_dir, ec)) {
+      LOG_ERROR("Unable to create the directory "
+                << parent_dir << ", reason: " << ec.message());
+      return false;
+    }
+  }
+
+  // 2. If the file does not exist, create an empty file.
+  if (!fs::exists(dest, ec)) {
+    LOG_INFO("Create a new file " << dest.filename() << " in the directory "
+                                  << parent_dir);
+    std::ofstream create_file(dest, std::ios::out | std::ios::binary);
+    if (!create_file) {
+      LOG_ERROR("Unable to create the file " << dest);
+      return false;
+    }
+    create_file.close();  // Close the empty file so fstream can open it.
+  }
+
+  // 3. Open the file, seek to offset, and write the data from network.
+  std::fstream file(dest, std::ios::in | std::ios::out | std::ios::binary);
+  if (!file.is_open()) {
+    LOG_ERROR("Unable to open file for writing: " << dest);
+    return false;
+  }
+
+  file.seekp(offset, std::ios::beg);
+  file.write(data.data(), data.size());
+
+  if (!file.good()) {
+    LOG_ERROR("Error occurred while writing data to " << dest);
+    return false;
+  }
+
+  LOG_INFO("Successfully wrote " << data.size() << " bytes to "
+                                 << dest.filename() << " at offset " << offset);
+  return true;
+}
+
+bool LocalFileSystem::ReadChunkData(const std::string& chunk_handle, int offset,
+                                    int length, std::string& out_data) {
+  std::error_code ec;
+  std::string path = GetFullPath(chunk_handle);
+  if (!fs::exists(path, ec)) {
+    LOG_ERROR("the chunk handle " << chunk_handle << "does not exist!");
+    return false;
+  }
+
+  std::ifstream file(path, std::ios::in | std::ios::binary);
+
+  if (!file.is_open()) {
+    LOG_ERROR("Unable to open file " << path << "for reading:");
+  }
+  // prepare a container loading the result.
+  out_data.resize(length);
+  file.seekg(offset, std::ios::beg);
+
+  // 🛡️ 防禦 1：如果 seekg 就失敗了 (例如 offset 超出檔案極限)
+  if (file.fail()) {
+    LOG_ERROR("Seek to offset " << offset << " failed in " << path);
+    return false;
+  }
+
+  file.read(&out_data[0], length);
+
+  // 🛡️ 防禦 2：如果甚麼都沒讀到 (例如剛好在 EOF)
+  if (file.gcount() == 0 && length > 0) {
+    LOG_ERROR("Read 0 bytes. Offset " << offset << " might be beyond EOF.");
+    return false;
+  }
+
+  if (file.bad()) {
+    LOG_ERROR("Error occurred while reading data from " << path);
+    return false;
+  }
+
+  out_data.resize(file.gcount());
+
+  LOG_INFO("Read data successfully. The output result is ");
+  LOG_INFO("\"\"\"");
+  LOG_INFO(out_data);
+  LOG_INFO("\"\"\"");
+
+  return true;
+}
+
+std::string LocalFileSystem::GetFullPath(
+    const std::string& chunk_handle) const {
+  return base_path_ + "/" + chunk_handle;
 }

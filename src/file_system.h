@@ -7,7 +7,9 @@ namespace mini_fs {
 class IFileSystem {
  public:
   virtual ~IFileSystem() = default;
-  virtual bool WriteFile(const std::string& path, int offset,
+  virtual bool WriteFile(const std::string& chunk_handle, int offset,
                          const std::string& data) = 0;
+  virtual bool ReadChunkData(const std::string& chunk_handle, int offset,
+                             int length, std::string& out_data) = 0;
 };
-}
+}  // namespace mini_fs
