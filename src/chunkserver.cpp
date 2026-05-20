@@ -6,9 +6,11 @@
 using namespace mini_fs;
 
 ChunkServer::ChunkServer(std::shared_ptr<grpc::Channel> channel,
-                         std::string serverAddress)
+                         const std::string& serverAddress,
+                         std::shared_ptr<IFileSystem> fs)
     : stub_(mini_fs::MasterService::NewStub(channel)),
-      serverAddress_(serverAddress) {
+      serverAddress_(serverAddress),
+      fs_(fs) {
   LOG_INFO("[ChunkServer] Init the chunk server " << serverAddress_);
 }
 
@@ -33,4 +35,10 @@ void ChunkServer::Start() {
     SendHeartbeatOnce();
     std::this_thread::sleep_for(std::chrono::seconds(5));
   }
+}
+
+::grpc::Status ChunkServer::WriteChunk(
+    ::grpc::ServerContext* context, const ::mini_fs::WriteChunkRequest* request,
+    ::mini_fs::WriteChunkReply* response) {
+  return ::grpc::Status::OK;
 }

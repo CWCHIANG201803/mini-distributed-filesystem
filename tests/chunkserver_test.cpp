@@ -51,7 +51,7 @@ class ChunkServerTest : public ::testing::Test {
     auto channel = grpc::CreateChannel(fake_server_address_,
                                        grpc::InsecureChannelCredentials());
     chunk_server_ =
-        std::make_unique<ChunkServer>(channel, "192.168.1.100:50051");
+        std::make_unique<ChunkServer>(channel, "192.168.1.100:50051", nullptr);
   }
 
   void TearDown() override { server_->Shutdown(); }
