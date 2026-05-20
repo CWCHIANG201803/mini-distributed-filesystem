@@ -7,6 +7,7 @@
 #include <unordered_map>
 
 #include "mini_fs.grpc.pb.h"
+#include "namespace_manager.h"
 
 namespace mini_fs {
 
@@ -25,6 +26,9 @@ class Master : public mini_fs::MasterService::Service {
   ::grpc::Status SendHeartbeat(::grpc::ServerContext* context,
                                const ::mini_fs::HeartbeatRequest* request,
                                ::mini_fs::HeartbeatReply* response) override;
+  ::grpc::Status CreateFile(grpc::ServerContext* context,
+                            const ::mini_fs::CreateFileRequest* request,
+                            ::mini_fs::CreateFileReply* response) override;
 
  private:
   std::unordered_map<std::string, ChunkServerInfo> chunkServerInfo_;
@@ -33,6 +37,12 @@ class Master : public mini_fs::MasterService::Service {
 
   std::thread sweeper_thread_;
   void SweeperLoop();
+
+  std::unique_ptr<MetadataNode> root_;
+  std::shared_mutex tree_mtx_;
+
+  NamespaceManager namespace_manager_;
+  std::atomic<uint64_t> nextChunkHandle_{1000};
 };
 
 }  // namespace mini_fs

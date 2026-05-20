@@ -35,7 +35,8 @@ target_link_libraries(chunkserver PRIVATE gRPC::grpc++ protobuf::libprotobuf)
 # add build to search path so that #include "mini_fs.grpc.pb.h" can work
 target_include_directories(chunkserver PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/src")
 
-add_executable(master src/master.cpp src/master_main.cpp ${PROTO_SRC} ${GRPC_SRC})
+add_executable(master src/master.cpp src/master_main.cpp ${PROTO_SRC} ${GRPC_SRC}
+    src/namespace_manager.cpp)
 target_link_libraries(master PRIVATE gRPC::grpc++ protobuf::libprotobuf)
 target_include_directories(master PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/src")
 
@@ -50,7 +51,15 @@ enable_testing()
 find_package(GTest CONFIG REQUIRED)
 
 # 3. 建立測試用的執行檔 (假設我們等下把測試代碼放在 tests 資料夾裡)
-add_executable(mini_fs_test tests/master_test.cpp src/master.cpp ${PROTO_SRC} ${GRPC_SRC})
+add_executable(mini_fs_test
+                tests/master_test.cpp
+                tests/chunkserver_test.cpp
+                tests/namespace_manager_test.cpp
+                src/master.cpp
+                src/chunkserver.cpp
+                src/namespace_manager.cpp
+                ${PROTO_SRC} ${GRPC_SRC}
+    )
 
 # 4. 連結 gtest 函式庫，以及原本的 gRPC 依賴
 target_link_libraries(mini_fs_test PRIVATE
@@ -58,8 +67,9 @@ target_link_libraries(mini_fs_test PRIVATE
     GTest::gtest_main
     gRPC::grpc++
     protobuf::libprotobuf
+    GTest::gmock
 )
 target_include_directories(mini_fs_test PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
 
 # 5. 註冊測試給 CTest (CMake 內建的測試跑者)
-add_test(NAME GfsLiteTests COMMAND mini_fs_test)
+add_test(NAME mini_fs_test COMMAND mini_fs_test)
