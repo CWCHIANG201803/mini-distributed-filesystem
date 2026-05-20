@@ -40,5 +40,15 @@ void ChunkServer::Start() {
 ::grpc::Status ChunkServer::WriteChunk(
     ::grpc::ServerContext* context, const ::mini_fs::WriteChunkRequest* request,
     ::mini_fs::WriteChunkReply* response) {
+  // 組合出檔案路徑
+  std::string filepath = "/tmp/gfs_chunks/" + request->chunk_handle();
+
+  // 呼叫介面，不用管底層怎麼實作！
+  bool success = fs_->WriteFile(filepath, request->offset(), request->data());
+
+  response->set_success(success);
+  if (success) {
+    response->set_bytes_written(request->data().size());
+  }
   return ::grpc::Status::OK;
 }
