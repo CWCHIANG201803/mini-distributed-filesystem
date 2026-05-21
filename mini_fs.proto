@@ -44,6 +44,7 @@ message CreateFileReply {
 
 service ChunkServerService {
     rpc WriteChunk(WriteChunkRequest) returns (WriteChunkReply) {}
+    rpc ReadChunk(ReadChunkRequest) returns (ReadChunkReply) {}
 }
 
 message WriteChunkRequest {
@@ -55,4 +56,17 @@ message WriteChunkRequest {
 message WriteChunkReply {
     bool success = 1;
     int32 bytes_written = 2; // Let Client know how many bytes were successfully written
+}
+
+// Request by client to chunk server for accessing chunk
+message ReadChunkRequest {
+  string chunk_handle = 1;
+  int32 offset = 2; // Wherer to start reading
+  int32 length = 3; // How long to read
+}
+
+// Reply by chunk server to the client for reading data
+message ReadChunkReply {
+  string data = 1; // the read content
+  bool success = 2;
 }
