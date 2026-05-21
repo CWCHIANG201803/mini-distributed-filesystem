@@ -11,7 +11,9 @@
 #include "utils/logger.h"
 
 using ::testing::_;  // wildcard
+using ::testing::DoAll;
 using ::testing::Return;
+using ::testing::SetArgReferee;
 
 using namespace mini_fs;
 
@@ -149,4 +151,39 @@ TEST_F(ChunkServerWriteTest, WriteNewChunkSuccessfully) {
   EXPECT_TRUE(status.ok());
   EXPECT_TRUE(rep.success());
   EXPECT_EQ(rep.bytes_written(), write_string_bytes);
+}
+
+class ChunkServerReadTest : public ::testing::Test {
+ protected:
+  std::shared_ptr<MockFileSystem> mock_fs_;
+  std::unique_ptr<ChunkServer> chunk_server_;
+  void SetUp() override {
+    mock_fs_ = std::make_shared<MockFileSystem>();
+    auto dummy_channel =
+        grpc::CreateChannel("localhost:0", grpc::InsecureChannelCredentials());
+    chunk_server_ = std::make_unique<ChunkServer>(
+        dummy_channel, "192.168.1.100:50051", mock_fs_);
+  }
+};
+
+TEST_F(ChunkServerReadTest, ReadChunkSuccess) {
+  // Arrange
+  EXPECT_CALL(*mock_fs_, ReadChunkData("chunk-1001", 0, 100, _))
+      .WillOnce(DoAll(SetArgReferee<3>("FakeDataFromMock"), Return(true)));
+
+  mini_fs::ReadChunkRequest req;
+  req.set_chunk_handle("chunk-1001");
+  req.set_offset(0);
+  req.set_length(100);
+  mini_fs::ReadChunkReply reply;
+  grpc::ServerContext context;
+
+  // Act
+  auto status = chunk_server_->ReadChunk(&context, &req, &reply);
+
+  // Assert
+  // 3. Assert
+  EXPECT_TRUE(status.ok());
+  EXPECT_TRUE(reply.success());
+  EXPECT_EQ(reply.data(), "FakeDataFromMock");
 }
