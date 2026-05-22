@@ -56,7 +56,8 @@ bool LocalFileSystem::CopyFile(const fs::path& src, const fs::path& dest) {
 
 bool LocalFileSystem::WriteFile(const std::string& chunk_handle, int offset,
                                 const std::string& data) {
-  // Path should be a complete storage path, e.g., "/tmp/gfs_chunks/chunk-1001".
+  // Path should be a complete storage path, e.g.,
+  // "/tmp/mini_fs_chunks/chunk-1001".
   std::string path = GetFullPath(chunk_handle);
   fs::path dest = fs::path(path);
   fs::path parent_dir = dest.parent_path();

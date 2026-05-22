@@ -6,7 +6,8 @@
 namespace mini_fs {
 class LocalFileSystem : public IFileSystem {
  public:
-  explicit LocalFileSystem(const std::string& base_path = "/tmp/gfs_chunks");
+  explicit LocalFileSystem(
+      const std::string& base_path = "/tmp/mini_fs_chunks");
   bool WriteFile(const std::string& chunk_handle, int offset,
                  const std::string& data) override;
   bool ReadChunkData(const std::string& chunk_handle, int offset, int length,

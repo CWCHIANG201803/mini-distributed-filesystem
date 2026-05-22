@@ -15,7 +15,7 @@ namespace mini_fs {
 class LocalFileSystemTest : public ::testing::Test {
  protected:
   void SetUp() override {
-    sandbox_dir_ = "/tmp/gfs_integration_test";
+    sandbox_dir_ = "/tmp/mini_fs_integration_test";
     fs_ = std::make_unique<LocalFileSystem>(sandbox_dir_);
     Logger::enable_info = false;
     Logger::enable_error = false;

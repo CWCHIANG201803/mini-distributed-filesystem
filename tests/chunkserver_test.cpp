@@ -132,7 +132,7 @@ TEST_F(ChunkServerWriteTest, WriteNewChunkSuccessfully) {
 
   std::string write_string = "Hello Mini Fs!";
   int32_t write_string_bytes = write_string.length();
-  EXPECT_CALL(*mock_fs_, WriteFile("/tmp/gfs_chunks/chunk-1001", 0,
+  EXPECT_CALL(*mock_fs_, WriteFile("/tmp/mini_fs_chunks/chunk-1001", 0,
                                    write_string))
       .Times(1)
       .WillOnce(testing::Return(true));  // 假裝寫入成功

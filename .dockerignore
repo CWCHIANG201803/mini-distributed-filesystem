@@ -5,7 +5,7 @@ bin/
 
 
 # 忽略本機的資料儲存區 (ChunkServer 的資料)
-gfs_data/
+mini_fs_data/
 
 # 忽略 Git 紀錄與開發工具設定
 .git/
