@@ -15,6 +15,11 @@ class MasterServiceTest : public ::testing::Test {
   mini_fs::CreateFileRequest request_;
   mini_fs::CreateFileReply reply_;
 
+  // Use constructor to change state
+  // Why? Under the context of testing, confirming existance of chunkserver
+  // distracts the purpose of testing.
+  MasterServiceTest() : master_(false) {}
+
   // SetUp() runs automatically before each TEST_F
   void SetUp() override {
     // disable log display
@@ -109,6 +114,8 @@ TEST_F(MasterServiceTest, CreateFile_AllocatesUniqueChunkHandles) {
 
 TEST_F(MasterServiceTest, GetChunkLocationSuccess) {
   // [Arrange]
+
+  RegisterFakeChunkServers(3);
   // 1. 為了讓 Master 能查到資料，你必須先在它的肚子裡塞點東西。
   // 最簡單的做法：直接呼叫 CreateFile 建立一個測試檔案。
   mini_fs::CreateFileRequest create_req;
@@ -116,7 +123,12 @@ TEST_F(MasterServiceTest, GetChunkLocationSuccess) {
   create_req.set_chunkindex(0);
   mini_fs::CreateFileReply create_reply;
   grpc::ServerContext create_context;
-  master_.CreateFile(&create_context, &create_req, &create_reply);
+  auto create_status =
+      master_.CreateFile(&create_context, &create_req, &create_reply);
+
+  ASSERT_TRUE(create_status.ok());
+  ASSERT_TRUE(create_reply.success())
+      << "Fail to CreateFile, it may be due to insufficient chunkservers.";
 
   // 記住建立時產生的 chunk_handle
   std::string expected_handle = create_reply.chunk_handle();

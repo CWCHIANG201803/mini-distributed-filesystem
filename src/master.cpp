@@ -6,10 +6,16 @@
 
 using namespace mini_fs;
 
-Master::Master() : sweeper_thread_(&Master::SweeperLoop, this) {
-  LOG_INFO("Init the master");
+Master::Master(bool run_background_threads)
+    : run_background_threads_(run_background_threads) {
+  LOG_INFO("[Master] Init the master");
   root_ = std::make_unique<MetadataNode>();
   root_->type = NodeType::DIRECTORY;
+
+  if (run_background_threads_) {
+    sweeper_thread_ = std::thread(&Master::SweeperLoop, this);
+    LOG_INFO("[Master] Background sweeper thread started.");
+  }
 }
 
 Master::~Master() {
@@ -71,47 +77,59 @@ void Master::SweeperLoop() {
 ::grpc::Status Master::CreateFile(grpc::ServerContext* context,
                                   const ::mini_fs::CreateFileRequest* request,
                                   ::mini_fs::CreateFileReply* response) {
-  std::string fileName = request->filename();
+  std::string file_name = request->filename();
+
+  int32_t chunk_index = request->chunkindex();
+
+  if (chunk_index != 0) {
+    LOG_ERROR("[Master] CreateFile should start with chunk_index 0");
+    response->set_success(false);
+    return ::grpc::Status(::grpc::StatusCode::INVALID_ARGUMENT,
+                          "New file must start at chunk index 0");
+  }
+
   MetadataNode* newNode =
-      namespace_manager_.CreateNode(fileName, NodeType::FILE);
+      namespace_manager_.CreateNode(file_name, NodeType::FILE);
   if (!newNode) {
     response->set_success(false);
-    return ::grpc::Status::OK;
+    return ::grpc::Status(::grpc::StatusCode::ALREADY_EXISTS,
+                          "File already exists");
   }
 
   // Pick out servers alive
-  std::vector<std::string> aliveServers;
+  std::vector<std::string> alive_servers;
   {
     std::unique_lock<std::shared_mutex> lock(mtx_);
     for (auto& [id, serverInfo] : chunkServerInfo_) {
-      if (serverInfo.state == ServerState::ALIVE) aliveServers.push_back(id);
+      if (serverInfo.state == ServerState::ALIVE) alive_servers.push_back(id);
     }
   }
 
   // confirm if the alive server is enough
-  if (aliveServers.size() < 3) {
+  if (alive_servers.size() < 3) {
     LOG_WARN("[Master] Warning: The available ChunkServer is not enough ("
-             << aliveServers.size() << "/3)");
+             << alive_servers.size() << "/3)");
     response->set_success(false);
     return ::grpc::Status::OK;
   }
 
   // generate the globally unique id for the chunk.
   uint64_t handle = nextChunkHandle_.fetch_add(1);
-  std::string handleStr = "ch-" + std::to_string(handle);
+  std::string handle_str = "ch-" + std::to_string(handle);
 
-  newNode->chunk_handles.push_back(handleStr);
+  newNode->chunk_handles.push_back(handle_str);
 
   // setup response
   response->set_success(true);
-  response->set_chunk_handle(handleStr);
+  response->set_chunk_handle(handle_str);
 
-  for (int idx = 0; idx < aliveServers.size(); ++idx) {
-    response->add_replica_locations(aliveServers[idx]);
+  for (int idx = 0; idx < alive_servers.size(); ++idx) {
+    response->add_replica_locations(alive_servers[idx]);
+    chunk_handler_replica_map_[handle_str].push_back(alive_servers[idx]);
   }
   LOG_INFO("[Master] The flie "
-           << fileName
-           << " has been successfully created, allocated Chunk: " << handleStr);
+           << file_name << " has been successfully created, allocated Chunk: "
+           << handle_str);
   return ::grpc::Status::OK;
 }
 
@@ -119,5 +137,35 @@ void Master::SweeperLoop() {
     ::grpc::ServerContext* context,
     const ::mini_fs::GetChunkLocationRequest* request,
     ::mini_fs::GetChunkLocationReply* response) {
+  /*
+  request
+    # file name
+    # chunk index
+  reply
+    # chunk_handle
+    # replica_locations
+  */
+  {
+    std::unique_lock<std::shared_mutex> lock(mtx_);
+    std::string file_name = request->filename();
+    MetadataNode* node = namespace_manager_.FindNode(file_name);
+    if (!node) {
+      return ::grpc::Status(::grpc::StatusCode::NOT_FOUND,
+                            "The file does not exist");
+    }
+
+    if (request->chunk_index() >= node->chunk_handles.size()) {
+      return ::grpc::Status(::grpc::StatusCode::NOT_FOUND,
+                            "The chunk index is not found");
+    }
+    std::string chunk_handle = node->chunk_handles[request->chunk_index()];
+    response->set_chunk_handle(chunk_handle);
+    if (chunk_handler_replica_map_.count(chunk_handle) > 0) {
+      for (const std::string& location :
+           chunk_handler_replica_map_[chunk_handle])
+        response->add_replica_locations(location);
+    }
+  }
+
   return ::grpc::Status::OK;
 }
