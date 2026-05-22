@@ -29,7 +29,7 @@ add_custom_command(
 )
 
 # generate executable
-add_executable(chunkserver src/chunkserver.cpp src/chunkserver_main.cpp ${PROTO_SRC} ${GRPC_SRC})
+add_executable(chunkserver src/chunkserver.cpp src/chunkserver_main.cpp src/local_file_system.cpp ${PROTO_SRC} ${GRPC_SRC})
 # link required libraries
 target_link_libraries(chunkserver PRIVATE gRPC::grpc++ protobuf::libprotobuf)
 # add build to search path so that #include "mini_fs.grpc.pb.h" can work
@@ -55,9 +55,11 @@ add_executable(mini_fs_test
                 tests/master_test.cpp
                 tests/chunkserver_test.cpp
                 tests/namespace_manager_test.cpp
+                tests/local_file_system_integration_test.cpp
                 src/master.cpp
                 src/chunkserver.cpp
                 src/namespace_manager.cpp
+                src/local_file_system.cpp
                 ${PROTO_SRC} ${GRPC_SRC}
     )
 
