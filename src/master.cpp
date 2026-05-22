@@ -81,6 +81,22 @@ void Master::SweeperLoop() {
 
   int32_t chunk_index = request->chunkindex();
 
+  // TODO(Refactor): Resolve Semantic Overloading in CreateFile RPC
+  //
+  // Design Note:
+  // Currently, this RPC merges "file creation" and "chunk allocation" into a
+  // single operation. The 'chunk_index' field was initially intended for
+  // appending subsequent chunks. However, to adhere to the Single
+  // Responsibility Principle (SRP), we currently enforce a guard (chunk_index
+  // == 0) to restrict this RPC purely to initial file creation.
+  //
+  // Future Plan:
+  // In the upcoming refactoring phase, this overloaded RPC will be decoupled
+  // into two distinct interfaces:
+  // 1. CreateFile(filename): Solely responsible for creating the namespace
+  // metadata node.
+  // 2. AllocateChunk(filename, chunk_index): Dedicated to provisioning space on
+  // ChunkServers.
   if (chunk_index != 0) {
     LOG_ERROR("[Master] CreateFile should start with chunk_index 0");
     response->set_success(false);
