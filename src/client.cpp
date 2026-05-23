@@ -6,9 +6,11 @@
 
 using namespace mini_fs;
 
-Client::Client(std::shared_ptr<grpc::Channel> channel,
-               std::string clientAddress, int retry_delay_ms)
-    : stub_(mini_fs::MasterService::NewStub(channel)),
+Client::Client(std::unique_ptr<ClientMasterCommunicator> master_comm,
+               std::unique_ptr<ClientChunkServerCommunicator> cs_comm,
+               const std::string& clientAddress, int retry_delay_ms)
+    : master_comm_(std::move(master_comm)),
+      cs_comm_(std::move(cs_comm)),
       clientAddress_(clientAddress),
       retry_delay_ms_(retry_delay_ms) {
   LOG_INFO("[Client] Init the client " << clientAddress_);
@@ -22,7 +24,8 @@ bool Client::CreateFile(const std::string& fileName) {
     req.set_filename(fileName);
 
     mini_fs::CreateFileReply rep;
-    ::grpc::Status status = stub_->CreateFile(&context, req, &rep);
+    // advantage: can know who offers the service!
+    ::grpc::Status status = master_comm_->CreateFile(&context, req, &rep);
 
     // 1. First check if "network/RPC communication" succeeded
     if (!status.ok()) {
@@ -38,11 +41,8 @@ bool Client::CreateFile(const std::string& fileName) {
     }
     // 3. Communication succeeded, and Master successfully allocated machines
     else {
-      LOG_INFO(
-          "[Client] The file has been created successfully, the chunk "
-          "handle is "
-          << rep.chunk_handle());
-      // ... (print IP and other success logic) ...
+      LOG_INFO("[Client] The file has been created successfully");
+      LOG_INFO("The chunk handle is " << rep.chunk_handle());
       return true;
     }
 
@@ -68,7 +68,7 @@ bool Client::GetChunkLocationFromMaster(
   mini_fs::GetChunkLocationReply rep;
 
   // Do remote process call of the service GetChunkLocation
-  ::grpc::Status status = stub_->GetChunkLocation(&context, req, &rep);
+  ::grpc::Status status = master_comm_->GetChunkLocation(&context, req, &rep);
   // confirm if the remote process call is successful
   if (!status.ok()) {
     LOG_ERROR("[Client] Unable to get correct result. Error code: "
@@ -92,10 +92,6 @@ bool Client::GetChunkLocationFromMaster(
 bool Client::FetchDataFromChunkServer(const std::string& chunkserver_ip,
                                       const std::string& handle, int offset,
                                       int length, std::string& out_data) {
-  auto channel =
-      grpc::CreateChannel(chunkserver_ip, grpc::InsecureChannelCredentials());
-  auto chunk_stub = mini_fs::ChunkServerService::NewStub(channel);
-
   ::grpc::ClientContext context;
   mini_fs::ReadChunkRequest req;
   req.set_chunk_handle(handle);
@@ -103,8 +99,8 @@ bool Client::FetchDataFromChunkServer(const std::string& chunkserver_ip,
   req.set_length(length);
 
   mini_fs::ReadChunkReply rep;
-
-  ::grpc::Status status = chunk_stub->ReadChunk(&context, req, &rep);
+  ::grpc::Status status =
+      cs_comm_->ReadChunk(chunkserver_ip, &context, req, &rep);
   if (!status.ok()) {
     LOG_ERROR("[Client] Unable to get correct result. Error code: "
               << status.error_code() << ", msg: " << status.error_message());

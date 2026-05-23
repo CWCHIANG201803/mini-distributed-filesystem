@@ -5,6 +5,82 @@
 #include "mini_fs.grpc.pb.h"
 
 namespace mini_fs {
+
+class ClientMasterCommunicator {
+ public:
+  virtual ~ClientMasterCommunicator() = default;
+  virtual grpc::Status CreateFile(grpc::ClientContext* context,
+                                  const mini_fs::CreateFileRequest& request,
+                                  mini_fs::CreateFileReply* reply) = 0;
+
+  virtual grpc::Status GetChunkLocation(
+      grpc::ClientContext* context,
+      const mini_fs::GetChunkLocationRequest& request,
+      mini_fs::GetChunkLocationReply* reply) = 0;
+};
+
+class GrpcClientMasterCommunicator : public ClientMasterCommunicator {
+ public:
+  explicit GrpcClientMasterCommunicator(std::shared_ptr<grpc::Channel> channel)
+      : stub_(mini_fs::MasterService::NewStub(channel)) {}
+
+  grpc::Status CreateFile(grpc::ClientContext* context,
+                          const mini_fs::CreateFileRequest& request,
+                          mini_fs::CreateFileReply* reply) override {
+    return stub_->CreateFile(context, request, reply);
+  }
+
+  grpc::Status GetChunkLocation(
+      grpc::ClientContext* context,
+      const mini_fs::GetChunkLocationRequest& request,
+      mini_fs::GetChunkLocationReply* reply) override {
+    return stub_->GetChunkLocation(context, request, reply);
+  }
+
+ private:
+  std::unique_ptr<mini_fs::MasterService::Stub> stub_;
+};
+
+class ClientChunkServerCommunicator {
+ public:
+  virtual ~ClientChunkServerCommunicator() = default;
+  virtual grpc::Status ReadChunk(const std::string& chunkserver_ip,
+                                 grpc::ClientContext* context,
+                                 const mini_fs::ReadChunkRequest& request,
+                                 mini_fs::ReadChunkReply* reply) = 0;
+
+  virtual grpc::Status WriteChunk(const std::string& chunkserver_ip,
+                                  grpc::ClientContext* context,
+                                  const mini_fs::WriteChunkRequest& request,
+                                  mini_fs::WriteChunkReply* reply) = 0;
+
+ private:
+  std::unique_ptr<mini_fs::ChunkServerService::Stub> stub_;
+};
+
+class GrpcClientChunkServerCommunicator : public ClientChunkServerCommunicator {
+ public:
+  explicit GrpcClientChunkServerCommunicator(
+      std::shared_ptr<grpc::Channel> channel)
+      : stub_(mini_fs::ChunkServerService::NewStub(channel)) {}
+  grpc::Status ReadChunk(const std::string& chunkserver_ip,
+                         grpc::ClientContext* context,
+                         const mini_fs::ReadChunkRequest& request,
+                         mini_fs::ReadChunkReply* reply) override {
+    return stub_->ReadChunk(context, request, reply);
+  }
+
+  grpc::Status WriteChunk(const std::string& chunkserver_ip,
+                          grpc::ClientContext* context,
+                          const mini_fs::WriteChunkRequest& request,
+                          mini_fs::WriteChunkReply* reply) override {
+    return stub_->WriteChunk(context, request, reply);
+  }
+
+ private:
+  std::unique_ptr<mini_fs::ChunkServerService::Stub> stub_;
+};
+
 class Client {
  public:
   /**
@@ -27,8 +103,10 @@ class Client {
    * transparently through direct initialization (e.g., 'Client c{channel};' or
    * 'Client c(channel);').
    */
-  explicit Client(std::shared_ptr<grpc::Channel> channel,
-                  std::string clientAddress = "", int retry_delay_ms = 3000);
+  explicit Client(std::unique_ptr<ClientMasterCommunicator> master_comm,
+                  std::unique_ptr<ClientChunkServerCommunicator> cs_comm,
+                  const std::string& clientAddress = "",
+                  int retry_delay_ms = 3000);
   bool CreateFile(const std::string& fileName);
 
   bool GetChunkLocationFromMaster(const std::string& filename,
@@ -41,7 +119,8 @@ class Client {
                                 int length, std::string& out_data);
 
  private:
-  std::unique_ptr<mini_fs::MasterService::Stub> stub_;
+  std::unique_ptr<ClientMasterCommunicator> master_comm_;
+  std::unique_ptr<ClientChunkServerCommunicator> cs_comm_;
   std::string clientAddress_;
   int retry_delay_ms_;
 };

@@ -11,9 +11,36 @@ using ::testing::Return;
 
 using namespace mini_fs;
 
+class MockClientMasterCommunicator : public ClientMasterCommunicator {
+ public:
+  MOCK_METHOD(::grpc::Status, CreateFile,
+              (::grpc::ClientContext*, const ::mini_fs::CreateFileRequest&,
+               ::mini_fs::CreateFileReply*),
+              (override));
+
+  MOCK_METHOD(::grpc::Status, GetChunkLocation,
+              (::grpc::ClientContext*,
+               const ::mini_fs::GetChunkLocationRequest&,
+               ::mini_fs::GetChunkLocationReply*),
+              (override));
+};
+
+class MockClientChunkServerCommunicator : public ClientChunkServerCommunicator {
+ public:
+  MOCK_METHOD(grpc::Status, ReadChunk,
+              (const std::string&, grpc::ClientContext*,
+               const mini_fs::ReadChunkRequest&, mini_fs::ReadChunkReply*),
+              (override));
+
+  MOCK_METHOD(grpc::Status, WriteChunk,
+              (const std::string&, grpc::ClientContext*,
+               const mini_fs::WriteChunkRequest&, mini_fs::WriteChunkReply*),
+              (override));
+};
+
 // Mock class name should be unique, othersie, it will lead to unexpected
 // behavior.
-class ClientMockMasterService : public mini_fs::MasterService::Service {
+class MockClientMasterService : public mini_fs::MasterService::Service {
  public:
   MOCK_METHOD(::grpc::Status, CreateFile,
               (::grpc::ServerContext * context,
@@ -29,41 +56,20 @@ class ClientMockMasterService : public mini_fs::MasterService::Service {
 
 class ClientTest : public ::testing::Test {
  protected:
-  ClientMockMasterService mock_master_;
-  std::unique_ptr<grpc::Server> server_;
   std::unique_ptr<Client> client_;
-
-  void SetUp() override {
-    grpc::ServerBuilder builder;
-    int bound_port = 0;  // 用來接收 OS 分配的隨機 Port
-
-    // 1. 指定 Port 為 0，讓作業系統隨機分配一個沒人用的 Port
-    builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(),
-                             &bound_port);
-    builder.RegisterService(&mock_master_);
-    server_ = builder.BuildAndStart();
-
-    // 2. 組裝出專屬的動態位址，讓 Client 連接過去 (例如 127.0.0.1:48212)
-    std::string actual_address = "127.0.0.1:" + std::to_string(bound_port);
-    std::cout << "[Test Debug] Fake Server has launched at " << actual_address
-              << std::endl;
-
-    auto channel =
-        grpc::CreateChannel(actual_address, grpc::InsecureChannelCredentials());
-    client_ = std::make_unique<Client>(channel, "192.168.1.100:50051", 0);
-  }
-
-  void TearDown() override { server_->Shutdown(); }
+  void SetUp() override { Logger::enable_info = false; }
 };
 
 TEST_F(ClientTest, CreateFileSuccessfullyOnce) {
+  auto mock_master_comm = std::make_unique<MockClientMasterCommunicator>();
+  auto mock_cs_comm = std::make_unique<MockClientChunkServerCommunicator>();
   // [Arrange]
-  EXPECT_CALL(mock_master_, CreateFile(_, _, _))
+  EXPECT_CALL(*mock_master_comm, CreateFile(_, _, _))
       .Times(1)
-      .WillOnce([](::grpc::ServerContext* context,
-                   const ::mini_fs::CreateFileRequest* request,
+      .WillOnce([](::grpc::ClientContext* context,
+                   const ::mini_fs::CreateFileRequest& request,
                    ::mini_fs::CreateFileReply* response) {
-        EXPECT_EQ(request->filename(), "/a/b/c.txt");
+        EXPECT_EQ(request.filename(), "/a/b/c.txt");
 
         response->set_chunk_handle("chunk-1001");
         response->add_replica_locations("192.168.0.101:50051");
@@ -77,6 +83,10 @@ TEST_F(ClientTest, CreateFileSuccessfullyOnce) {
       });
 
   // [Act]
+
+  client_ = std::make_unique<mini_fs::Client>(std::move(mock_master_comm),
+                                              std::move(mock_cs_comm),
+                                              "192.168.1.100:50051", 0);
   bool result = client_->CreateFile("/a/b/c.txt");
 
   // [Assert]
@@ -84,24 +94,26 @@ TEST_F(ClientTest, CreateFileSuccessfullyOnce) {
 }
 
 TEST_F(ClientTest, CreateFileFailTwiceSuccessLast) {
-  EXPECT_CALL(mock_master_, CreateFile(_, _, _))
+  auto mock_master_comm = std::make_unique<MockClientMasterCommunicator>();
+  auto mock_cs_comm = std::make_unique<MockClientChunkServerCommunicator>();
+  EXPECT_CALL(*mock_master_comm, CreateFile(_, _, _))
       .Times(3)
-      .WillOnce([](::grpc::ServerContext* context,
-                   const ::mini_fs::CreateFileRequest* request,
+      .WillOnce([](::grpc::ClientContext* context,
+                   const ::mini_fs::CreateFileRequest& request,
                    ::mini_fs::CreateFileReply* response) {
         // 1st: mock the number of chunk server is not enough
         response->set_success(false);
         return ::grpc::Status::OK;
       })
-      .WillOnce([](::grpc::ServerContext* context,
-                   const ::mini_fs::CreateFileRequest* request,
+      .WillOnce([](::grpc::ClientContext* context,
+                   const ::mini_fs::CreateFileRequest& request,
                    ::mini_fs::CreateFileReply* response) {
         // 2nd: still reply insufficient of chunk server
         response->set_success(false);
         return ::grpc::Status::OK;
       })
-      .WillOnce([](::grpc::ServerContext* context,
-                   const ::mini_fs::CreateFileRequest* request,
+      .WillOnce([](::grpc::ClientContext* context,
+                   const ::mini_fs::CreateFileRequest& request,
                    ::mini_fs::CreateFileReply* response) {
         // 3rd: reply correct result once the number of chunk server is enough
         response->set_chunk_handle("chunk-1000");
@@ -111,36 +123,44 @@ TEST_F(ClientTest, CreateFileFailTwiceSuccessLast) {
         response->set_success(true);
         return ::grpc::Status::OK;
       });
-
+  client_ = std::make_unique<mini_fs::Client>(std::move(mock_master_comm),
+                                              std::move(mock_cs_comm),
+                                              "192.168.1.100:50051", 0);
   bool result = client_->CreateFile("/a/b/c.txt");
   EXPECT_TRUE(result);
 }
 
 TEST_F(ClientTest, UnableCreateFile) {
-  EXPECT_CALL(mock_master_, CreateFile(_, _, _))
+  auto mock_master_comm = std::make_unique<MockClientMasterCommunicator>();
+  auto mock_cs_comm = std::make_unique<MockClientChunkServerCommunicator>();
+  EXPECT_CALL(*mock_master_comm, CreateFile(_, _, _))
       .Times(6)  // 預期 Client 總共會來敲 3 次門
-      .WillRepeatedly([](::grpc::ServerContext* context,
-                         const ::mini_fs::CreateFileRequest* request,
+      .WillRepeatedly([](::grpc::ClientContext* context,
+                         const ::mini_fs::CreateFileRequest& request,
                          ::mini_fs::CreateFileReply* response) {
         // 第 1 次敲門：模擬 Master 說機器不夠 (不塞 handle 跟 ip，直接回傳 OK)
         response->set_success(false);
         return ::grpc::Status::OK;
       });
-
+  client_ = std::make_unique<mini_fs::Client>(std::move(mock_master_comm),
+                                              std::move(mock_cs_comm),
+                                              "192.168.1.100:50051", 0);
   bool result = client_->CreateFile("/a/b/c.txt");
   EXPECT_FALSE(result);
 }
 
 TEST_F(ClientTest, GetChunkLocationSuccess_ReturnsHandleAndIPs) {
   // [Arrange] 預期 Client 會去呼叫 Master 詢問位置
-  EXPECT_CALL(mock_master_, GetChunkLocation(_, _, _))
+  auto mock_master_comm = std::make_unique<MockClientMasterCommunicator>();
+  auto mock_cs_comm = std::make_unique<MockClientChunkServerCommunicator>();
+  EXPECT_CALL(*mock_master_comm, GetChunkLocation(_, _, _))
       .Times(1)
-      .WillOnce([](::grpc::ServerContext* context,
-                   const ::mini_fs::GetChunkLocationRequest* request,
+      .WillOnce([](::grpc::ClientContext* context,
+                   const ::mini_fs::GetChunkLocationRequest& request,
                    ::mini_fs::GetChunkLocationReply* response) {
         // 驗證 Client 送出的請求內容是否正確
-        EXPECT_EQ(request->filename(), "/test_read.txt");
-        EXPECT_EQ(request->chunk_index(), 0);
+        EXPECT_EQ(request.filename(), "/test_read.txt");
+        EXPECT_EQ(request.chunk_index(), 0);
 
         // 模擬 Master 查表後，回傳 Chunk Handle 和兩台 ChunkServer 的 IP
         response->set_chunk_handle("chunk-999");
@@ -153,7 +173,9 @@ TEST_F(ClientTest, GetChunkLocationSuccess_ReturnsHandleAndIPs) {
   // 準備接收回傳值的變數
   std::string handle;
   std::vector<std::string> ips;
-
+  client_ = std::make_unique<mini_fs::Client>(std::move(mock_master_comm),
+                                              std::move(mock_cs_comm),
+                                              "192.168.1.100:50051", 0);
   // [Act] 呼叫 Client 的 API
   bool result =
       client_->GetChunkLocationFromMaster("/test_read.txt", 0, handle, ips);
@@ -202,16 +224,17 @@ class ClientToChunkServerTest : public ::testing::Test {
 
 // 測試：成功從 ChunkServer 讀取資料
 TEST_F(ClientToChunkServerTest, FetchDataSuccess_ReturnsData) {
+  auto mock_cs_comm = std::make_unique<MockClientChunkServerCommunicator>();
   // [Arrange] 預期 Client 會透過網路打過來
-  EXPECT_CALL(mock_chunkserver_, ReadChunk(_, _, _))
+  EXPECT_CALL(*mock_cs_comm, ReadChunk("192.168.1.100:50052", _, _, _))
       .Times(1)
-      .WillOnce([](::grpc::ServerContext* context,
-                   const ::mini_fs::ReadChunkRequest* request,
+      .WillOnce([](const std::string& ip, ::grpc::ClientContext* context,
+                   const ::mini_fs::ReadChunkRequest& request,
                    ::mini_fs::ReadChunkReply* response) {
         // 驗證 Client 有沒有傳對參數
-        EXPECT_EQ(request->chunk_handle(), "chunk-999");
-        EXPECT_EQ(request->offset(), 0);
-        EXPECT_EQ(request->length(), 100);
+        EXPECT_EQ(request.chunk_handle(), "chunk-999");
+        EXPECT_EQ(request.offset(), 0);
+        EXPECT_EQ(request.length(), 100);
 
         // 模擬 ChunkServer 成功從硬碟讀出資料並回傳
         response->set_data("Hello Distributed World!");
@@ -219,16 +242,16 @@ TEST_F(ClientToChunkServerTest, FetchDataSuccess_ReturnsData) {
         return ::grpc::Status::OK;
       });
 
+  auto dummy_master_comm = std::make_unique<MockClientMasterCommunicator>();
   // 建立一個 Client (Master 連線不重要，給假的即可，因為這個測試不會用到)
-  auto dummy_channel =
-      grpc::CreateChannel("127.0.0.1:1", grpc::InsecureChannelCredentials());
-  Client client(dummy_channel, "dummy_master_ip");
+  Client client(std::move(dummy_master_comm), std::move(mock_cs_comm),
+                "dummy_client", 0);
 
   std::string result_data;
 
   // [Act] 呼叫 Client 的 API，並傳入假的 ChunkServer IP
-  bool result = client.FetchDataFromChunkServer(cs_address_, "chunk-999", 0,
-                                                100, result_data);
+  bool result = client.FetchDataFromChunkServer(
+      "192.168.1.100:50052", "chunk-999", 0, 100, result_data);
 
   // [Assert] 驗證 Client 是否順利把資料拿回來了
   EXPECT_TRUE(result);
