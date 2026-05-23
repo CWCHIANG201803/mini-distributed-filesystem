@@ -18,6 +18,11 @@ class ClientMockMasterService : public mini_fs::MasterService::Service {
                const ::mini_fs::CreateFileRequest* request,
                ::mini_fs::CreateFileReply* response),
               (override));
+  MOCK_METHOD(::grpc::Status, GetChunkLocation,
+              (::grpc::ServerContext * context,
+               const ::mini_fs::GetChunkLocationRequest* request,
+               ::mini_fs::GetChunkLocationReply* response),
+              (override));
 };
 
 class ClientTest : public ::testing::Test {
@@ -122,4 +127,39 @@ TEST_F(ClientTest, UnableCreateFile) {
 
   bool result = client_->CreateFile("/a/b/c.txt");
   EXPECT_FALSE(result);
+}
+
+TEST_F(ClientTest, GetChunkLocationSuccess_ReturnsHandleAndIPs) {
+  // [Arrange] 預期 Client 會去呼叫 Master 詢問位置
+  EXPECT_CALL(mock_master_, GetChunkLocation(_, _, _))
+      .Times(1)
+      .WillOnce([](::grpc::ServerContext* context,
+                   const ::mini_fs::GetChunkLocationRequest* request,
+                   ::mini_fs::GetChunkLocationReply* response) {
+        // 驗證 Client 送出的請求內容是否正確
+        EXPECT_EQ(request->filename(), "/test_read.txt");
+        EXPECT_EQ(request->chunk_index(), 0);
+
+        // 模擬 Master 查表後，回傳 Chunk Handle 和兩台 ChunkServer 的 IP
+        response->set_chunk_handle("chunk-999");
+        response->add_replica_locations("192.168.0.101:50052");
+        response->add_replica_locations("192.168.0.102:50052");
+
+        return ::grpc::Status::OK;
+      });
+
+  // 準備接收回傳值的變數
+  std::string handle;
+  std::vector<std::string> ips;
+
+  // [Act] 呼叫 Client 的 API
+  bool result =
+      client_->GetChunkLocationFromMaster("/test_read.txt", 0, handle, ips);
+
+  // [Assert] 驗證 Client 是否有把 Master 給的回應正確解析出來
+  EXPECT_TRUE(result);
+  EXPECT_EQ(handle, "chunk-999");
+  ASSERT_EQ(ips.size(), 2);
+  EXPECT_EQ(ips[0], "192.168.0.101:50052");
+  EXPECT_EQ(ips[1], "192.168.0.102:50052");
 }
