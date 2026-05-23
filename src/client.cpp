@@ -92,5 +92,25 @@ bool Client::GetChunkLocationFromMaster(
 bool Client::FetchDataFromChunkServer(const std::string& chunkserver_ip,
                                       const std::string& handle, int offset,
                                       int length, std::string& out_data) {
-  return false;
+  auto channel =
+      grpc::CreateChannel(chunkserver_ip, grpc::InsecureChannelCredentials());
+  auto chunk_stub = mini_fs::ChunkServerService::NewStub(channel);
+
+  ::grpc::ClientContext context;
+  mini_fs::ReadChunkRequest req;
+  req.set_chunk_handle(handle);
+  req.set_offset(offset);
+  req.set_length(length);
+
+  mini_fs::ReadChunkReply rep;
+
+  ::grpc::Status status = chunk_stub->ReadChunk(&context, req, &rep);
+  if (!status.ok()) {
+    LOG_ERROR("[Client] Unable to get correct result. Error code: "
+              << status.error_code() << ", msg: " << status.error_message());
+    return false;
+  }
+  out_data = rep.data();
+  LOG_INFO("[Client] Successfully read data \n" << out_data);
+  return true;
 }
