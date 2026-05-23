@@ -89,8 +89,8 @@ bool Client::GetChunkLocationFromMaster(
   return true;
 }
 
-bool Client::FetchDataFromChunkServer(const std::string& ip,
-                                      const std::string& handle,
-                                      std::string& out_data) {
+bool Client::FetchDataFromChunkServer(const std::string& chunkserver_ip,
+                                      const std::string& handle, int offset,
+                                      int length, std::string& out_data) {
   return false;
 }

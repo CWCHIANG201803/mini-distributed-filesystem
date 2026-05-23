@@ -4,6 +4,8 @@
 #include <grpcpp/grpcpp.h>
 #include <gtest/gtest.h>
 
+#include "utils/logger.h"
+
 using ::testing::_;  // wildcard
 using ::testing::Return;
 
@@ -162,4 +164,73 @@ TEST_F(ClientTest, GetChunkLocationSuccess_ReturnsHandleAndIPs) {
   ASSERT_EQ(ips.size(), 2);
   EXPECT_EQ(ips[0], "192.168.0.101:50052");
   EXPECT_EQ(ips[1], "192.168.0.102:50052");
+}
+
+// Fake ChunkServer Service
+class MockClientChunkServerService
+    : public mini_fs::ChunkServerService::Service {
+ public:
+  MOCK_METHOD(::grpc::Status, ReadChunk,
+              (::grpc::ServerContext * context,
+               const ::mini_fs::ReadChunkRequest* request,
+               ::mini_fs::ReadChunkReply* response),
+              (override));
+};
+
+class ClientToChunkServerTest : public ::testing::Test {
+ protected:
+  MockClientChunkServerService mock_chunkserver_;
+  std::unique_ptr<grpc::Server> server_;
+  std::string cs_address_;  // 動態分配到的假 ChunkServer IP
+
+  void SetUp() override {
+    grpc::ServerBuilder builder;
+    int bound_port = 0;
+
+    // 啟動假的 ChunkServer 並綁定隨機 Port
+    builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(),
+                             &bound_port);
+    builder.RegisterService(&mock_chunkserver_);
+    server_ = builder.BuildAndStart();
+
+    cs_address_ = "127.0.0.1:" + std::to_string(bound_port);
+    LOG_INFO("[Test Debug] Fake ChunkServer has launched at " << cs_address_);
+  }
+
+  void TearDown() override { server_->Shutdown(); }
+};
+
+// 測試：成功從 ChunkServer 讀取資料
+TEST_F(ClientToChunkServerTest, FetchDataSuccess_ReturnsData) {
+  // [Arrange] 預期 Client 會透過網路打過來
+  EXPECT_CALL(mock_chunkserver_, ReadChunk(_, _, _))
+      .Times(1)
+      .WillOnce([](::grpc::ServerContext* context,
+                   const ::mini_fs::ReadChunkRequest* request,
+                   ::mini_fs::ReadChunkReply* response) {
+        // 驗證 Client 有沒有傳對參數
+        EXPECT_EQ(request->chunk_handle(), "chunk-999");
+        EXPECT_EQ(request->offset(), 0);
+        EXPECT_EQ(request->length(), 100);
+
+        // 模擬 ChunkServer 成功從硬碟讀出資料並回傳
+        response->set_data("Hello Distributed World!");
+        response->set_success(true);
+        return ::grpc::Status::OK;
+      });
+
+  // 建立一個 Client (Master 連線不重要，給假的即可，因為這個測試不會用到)
+  auto dummy_channel =
+      grpc::CreateChannel("127.0.0.1:1", grpc::InsecureChannelCredentials());
+  Client client(dummy_channel, "dummy_master_ip");
+
+  std::string result_data;
+
+  // [Act] 呼叫 Client 的 API，並傳入假的 ChunkServer IP
+  bool result = client.FetchDataFromChunkServer(cs_address_, "chunk-999", 0,
+                                                100, result_data);
+
+  // [Assert] 驗證 Client 是否順利把資料拿回來了
+  EXPECT_TRUE(result);
+  EXPECT_EQ(result_data, "Hello Distributed World!");
 }
