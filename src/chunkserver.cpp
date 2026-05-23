@@ -5,10 +5,10 @@
 #include "utils/logger.h"
 using namespace mini_fs;
 
-ChunkServer::ChunkServer(std::shared_ptr<grpc::Channel> channel,
-                         const std::string& serverAddress,
-                         std::shared_ptr<IFileSystem> fs)
-    : stub_(mini_fs::MasterService::NewStub(channel)),
+ChunkServer::ChunkServer(
+    std::unique_ptr<ChunkServerMasterCommunicator> master_comm,
+    const std::string& serverAddress, std::shared_ptr<IFileSystem> fs)
+    : master_comm_(std::move(master_comm)),
       serverAddress_(serverAddress),
       fs_(fs) {
   LOG_INFO("[ChunkServer] Init the chunk server " << serverAddress_);
@@ -20,7 +20,7 @@ bool ChunkServer::SendHeartbeatOnce() {
   req.set_chunkserver_id(serverAddress_);
 
   mini_fs::HeartbeatReply rep;
-  ::grpc::Status status = stub_->SendHeartbeat(&context, req, &rep);
+  ::grpc::Status status = master_comm_->SendHeartbeat(&context, req, &rep);
   if (!status.ok()) {
     LOG_INFO("[ChunkServer] Fail to connect to the master! Retrying in 5s...");
     return false;
