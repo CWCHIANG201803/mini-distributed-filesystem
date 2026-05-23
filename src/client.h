@@ -7,8 +7,28 @@
 namespace mini_fs {
 class Client {
  public:
-  Client(std::shared_ptr<grpc::Channel> channel, std::string clientAddress = "",
-         int retry_delay_ms = 3000);
+  /**
+   * WHY DO WE NEED 'explicit' HERE FOR A MULTI-PARAMETER CONSTRUCTOR?
+   * * * 1. The Default Argument Trap (Implicit Single-Argument Constructor):
+   * Although this constructor takes three parameters, the 2nd and 3rd ones have
+   * default values. This means it can be invoked with a SINGLE argument:
+   * 'Client(channel)'. Without 'explicit', C++ treats this as an implicit
+   * conversion rule from 'std::shared_ptr<grpc::Channel>' to 'Client'.
+   * * * 2. Preventing Silent Bugs:
+   * If a function strictly expects a 'Client' object, but you accidentally pass
+   * a 'std::shared_ptr<grpc::Channel>', the compiler will silently create a
+   * temporary 'Client' instance on the fly instead of throwing a compilation
+   * error. This hidden behavior can cause severe logical bugs and resource
+   * leaks in distributed systems.
+   * * * 3. Modern C++ Impact on List Initialization:
+   * Since C++11, enforcing 'explicit' on constructors with default arguments
+   * also restricts copy-list-initialization (e.g., 'Client c = {channel};'). It
+   * ensures that 'Client' objects are always constructed intentionally and
+   * transparently through direct initialization (e.g., 'Client c{channel};' or
+   * 'Client c(channel);').
+   */
+  explicit Client(std::shared_ptr<grpc::Channel> channel,
+                  std::string clientAddress = "", int retry_delay_ms = 3000);
   bool CreateFile(const std::string& fileName);
 
   bool GetChunkLocationFromMaster(const std::string& filename,
