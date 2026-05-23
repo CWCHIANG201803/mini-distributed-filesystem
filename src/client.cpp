@@ -55,7 +55,38 @@ bool Client::CreateFile(const std::string& fileName) {
 bool Client::GetChunkLocationFromMaster(
     const std::string& filename, int32_t chunk_index,
     std::string& out_chunk_handle, std::vector<std::string>& out_replica_ips) {
-  return false;
+  // we will send a request to the master service `GetChunkLocation`
+
+  // package input data to request
+  // need to check if input data is valid
+  mini_fs::GetChunkLocationRequest req;
+  req.set_filename(filename);
+  req.set_chunk_index(chunk_index);
+  ::grpc::ClientContext context;
+
+  // prepare a container for response
+  mini_fs::GetChunkLocationReply rep;
+
+  // Do remote process call of the service GetChunkLocation
+  ::grpc::Status status = stub_->GetChunkLocation(&context, req, &rep);
+  // confirm if the remote process call is successful
+  if (!status.ok()) {
+    LOG_ERROR("[Client] Unable to get correct result. Error code: "
+              << status.error_code() << ", msg: " << status.error_message());
+    return false;
+  }
+
+  out_chunk_handle = rep.chunk_handle();
+  // check if response is as expected and do subsequent action
+  LOG_INFO("[Client] Success. The file name "
+           << filename << " the chunk handle " << out_chunk_handle);
+  LOG_INFO("[Client] The replica locations : ");
+  for (int idx = 0; idx < rep.replica_locations_size(); idx++) {
+    out_replica_ips.push_back(rep.replica_locations(idx));
+    LOG_INFO(out_replica_ips[idx]);
+  }
+
+  return true;
 }
 
 bool Client::FetchDataFromChunkServer(const std::string& ip,
