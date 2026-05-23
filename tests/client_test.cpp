@@ -61,6 +61,28 @@ class ClientTest : public ::testing::Test {
 };
 
 TEST_F(ClientTest, CreateFileSuccessfullyOnce) {
+  /*
+   * [NOTE] Local Mock Instantiation vs. Fixture (SetUp) Instantiation
+   * * 1. Why local variables?
+   * We declare these mock communicators as local variables because their
+   ownership
+   * (std::unique_ptr) is transferred to the 'Client' via std::move() in this
+   test.
+   * If we instantiated and moved them in the Test Fixture's SetUp(), the
+   pointers
+   * would become nullptr. Calling EXPECT_CALL on them later in the test body
+   would
+   * dereference a null pointer, causing a Segmentation Fault.
+   * * 2. Future Refactoring Guide:
+   * If we have many test cases and want to refactor the Client initialization
+   * into SetUp() to reduce boilerplate, we MUST use the "Raw Pointer Observer"
+   pattern.
+   * - In SetUp(): Create local unique_ptrs, save their addresses using .get()
+   to
+   * class-level raw pointers, and then std::move() the unique_ptrs into the
+   Client.
+   * - In TEST_F: Use the saved raw pointers to set up EXPECT_CALLs.
+   */
   auto mock_master_comm = std::make_unique<MockClientMasterCommunicator>();
   auto mock_cs_comm = std::make_unique<MockClientChunkServerCommunicator>();
   // [Arrange]
