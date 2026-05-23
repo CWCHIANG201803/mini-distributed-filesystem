@@ -18,14 +18,7 @@ using ::testing::SetArgReferee;
 
 using namespace mini_fs;
 
-class MockChunkServerMasterCommunicator : public ChunkServerMasterCommunicator {
- public:
-  // 使用 MOCK_METHOD 巨集攔截呼叫
-  MOCK_METHOD(grpc::Status, SendHeartbeat,
-              (grpc::ClientContext*, const mini_fs::HeartbeatRequest&,
-               mini_fs::HeartbeatReply*),
-              (override));
-};
+#include "mocks/mock_chunkserver_communicators.h"
 
 // ===================================================================
 // 1. Create Mock Service
