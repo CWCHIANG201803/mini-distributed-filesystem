@@ -40,6 +40,10 @@ add_executable(master src/master.cpp src/master_main.cpp ${PROTO_SRC} ${GRPC_SRC
 target_link_libraries(master PRIVATE gRPC::grpc++ protobuf::libprotobuf)
 target_include_directories(master PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/src")
 
+add_executable(client src/client.cpp src/client_main.cpp src/command_line_interface.cpp ${PROTO_SRC} ${GRPC_SRC})
+target_link_libraries(client PRIVATE gRPC::grpc++ protobuf::libprotobuf)
+target_include_directories(client PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/src")
+
 add_executable(main main.cpp)
 target_include_directories(main PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/src")
 
@@ -56,10 +60,14 @@ add_executable(mini_fs_test
                 tests/chunkserver_test.cpp
                 tests/namespace_manager_test.cpp
                 tests/local_file_system_integration_test.cpp
+                tests/client_test.cpp
+                tests/command_line_interface_test.cpp
                 src/master.cpp
                 src/chunkserver.cpp
                 src/namespace_manager.cpp
                 src/local_file_system.cpp
+                src/client.cpp
+                src/command_line_interface.cpp
                 ${PROTO_SRC} ${GRPC_SRC}
     )
 

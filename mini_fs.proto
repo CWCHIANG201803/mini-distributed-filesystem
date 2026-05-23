@@ -10,6 +10,7 @@ package mini_fs;
 service MasterService {
     rpc SendHeartbeat (HeartbeatRequest) returns (HeartbeatReply) {}
     rpc CreateFile(CreateFileRequest) returns (CreateFileReply) {}
+    rpc GetChunkLocation(GetChunkLocationRequest) returns (GetChunkLocationReply) {}
 }
 
 // ChunkServer sends to Master
@@ -36,6 +37,18 @@ message CreateFileReply {
     bool success = 1;
     string chunk_handle = 2;
     repeated string replica_locations = 3;
+}
+
+// client to master
+message GetChunkLocationRequest {
+  string filename = 1;
+  int32 chunk_index = 2; // Assume reading the index 0 for simplicity.
+}
+
+// master to client
+message GetChunkLocationReply {
+  string chunk_handle = 1;
+  repeated string replica_locations = 2; // all chunkserver ips containing the chunk
 }
 
 // ===================================================================

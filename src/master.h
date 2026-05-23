@@ -21,7 +21,7 @@ struct ChunkServerInfo {
 
 class Master : public mini_fs::MasterService::Service {
  public:
-  Master();
+  Master(bool run_background_threads = true);
   ~Master();
   ::grpc::Status SendHeartbeat(::grpc::ServerContext* context,
                                const ::mini_fs::HeartbeatRequest* request,
@@ -29,9 +29,17 @@ class Master : public mini_fs::MasterService::Service {
   ::grpc::Status CreateFile(grpc::ServerContext* context,
                             const ::mini_fs::CreateFileRequest* request,
                             ::mini_fs::CreateFileReply* response) override;
+  ::grpc::Status GetChunkLocation(
+      ::grpc::ServerContext* context,
+      const ::mini_fs::GetChunkLocationRequest* request,
+      ::mini_fs::GetChunkLocationReply* response) override;
 
  private:
   std::unordered_map<std::string, ChunkServerInfo> chunkServerInfo_;
+
+  // key: chunk_handler, val: list of replica locations
+  std::unordered_map<std::string, std::vector<std::string>>
+      chunk_handler_replica_map_;
   std::shared_mutex mtx_;
   std::atomic<bool> is_running_{true};
 
@@ -43,6 +51,10 @@ class Master : public mini_fs::MasterService::Service {
 
   NamespaceManager namespace_manager_;
   std::atomic<uint64_t> nextChunkHandle_{1000};
+  // This flag is for testability
+  // Under the context of testing, we should isolate any failure caused by
+  // chunkserver.
+  bool run_background_threads_;
 };
 
 }  // namespace mini_fs
