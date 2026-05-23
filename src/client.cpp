@@ -7,9 +7,10 @@
 using namespace mini_fs;
 
 Client::Client(std::shared_ptr<grpc::Channel> channel,
-               std::string clientAddress)
+               std::string clientAddress, int retry_delay_ms)
     : stub_(mini_fs::MasterService::NewStub(channel)),
-      clientAddress_(clientAddress) {
+      clientAddress_(clientAddress),
+      retry_delay_ms_(retry_delay_ms) {
   LOG_INFO("[Client] Init the client " << clientAddress_);
 }
 
@@ -46,7 +47,7 @@ bool Client::CreateFile(const std::string& fileName) {
     }
 
     retries--;
-    std::this_thread::sleep_for(std::chrono::seconds(3));
+    std::this_thread::sleep_for(std::chrono::seconds(retry_delay_ms_));
   }
   return false;
 }

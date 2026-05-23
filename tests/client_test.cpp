@@ -43,7 +43,7 @@ class ClientTest : public ::testing::Test {
 
     auto channel =
         grpc::CreateChannel(actual_address, grpc::InsecureChannelCredentials());
-    client_ = std::make_unique<Client>(channel, "192.168.1.100:50051");
+    client_ = std::make_unique<Client>(channel, "192.168.1.100:50051", 0);
   }
 
   void TearDown() override { server_->Shutdown(); }
