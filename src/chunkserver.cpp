@@ -2,6 +2,7 @@
 
 #include <thread>
 
+#include "utils/constants.h"
 #include "utils/logger.h"
 using namespace mini_fs;
 
@@ -66,5 +67,34 @@ void ChunkServer::Start() {
   if (success) {
     response->set_data(out_data);
   }
+  return ::grpc::Status::OK;
+}
+
+::grpc::Status mini_fs::ChunkServer::PushData(
+    ::grpc::ServerContext* context, const ::mini_fs::PushDataRequest* request,
+    ::mini_fs::PushDataReply* response) {
+  if (request->chunk_handle().empty() || request->data_id().empty()) {
+    response->set_success(false);
+    return ::grpc::Status(::grpc::StatusCode::INVALID_ARGUMENT,
+                          "The request input is incomplete");
+  }
+
+  // To defend very large data!
+  if (request->data().size() > kChunkSize) {
+    LOG_ERROR("Client tried to push oversized data: " << request->data().size()
+                                                      << " bytes.");
+    response->set_success(false);
+    return ::grpc::Status(::grpc::StatusCode::OUT_OF_RANGE,
+                          "Data size exceeds maximum allowed size.");
+  }
+  // the data structure itself has unique lock, there is no need to lock again.
+  stag_buffer_.Put(request->data_id(), request->data());
+
+  // keep track of data stream
+  LOG_INFO("Successfully staged data. [ID: "
+           << request->data_id() << "] [Chunk: " << request->chunk_handle()
+           << "] [Size: " << request->data().size() << " bytes]");
+
+  response->set_success(true);
   return ::grpc::Status::OK;
 }
