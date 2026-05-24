@@ -29,7 +29,7 @@ add_custom_command(
 )
 
 # generate executable
-add_executable(chunkserver src/chunkserver.cpp src/chunkserver_main.cpp src/local_file_system.cpp ${PROTO_SRC} ${GRPC_SRC})
+add_executable(chunkserver src/chunkserver.cpp src/chunkserver_main.cpp src/local_file_system.cpp src/staging_buffer.cpp ${PROTO_SRC} ${GRPC_SRC})
 # link required libraries
 target_link_libraries(chunkserver PRIVATE gRPC::grpc++ protobuf::libprotobuf)
 # add build to search path so that #include "mini_fs.grpc.pb.h" can work
@@ -62,13 +62,16 @@ add_executable(mini_fs_test
                 tests/local_file_system_integration_test.cpp
                 tests/client_test.cpp
                 tests/command_line_interface_test.cpp
+                tests/staging_buffer_test.cpp
                 src/master.cpp
                 src/chunkserver.cpp
                 src/namespace_manager.cpp
                 src/local_file_system.cpp
                 src/client.cpp
                 src/command_line_interface.cpp
+                src/staging_buffer.cpp
                 ${PROTO_SRC} ${GRPC_SRC}
+
     )
 
 # 4. 連結 gtest 函式庫，以及原本的 gRPC 依賴
