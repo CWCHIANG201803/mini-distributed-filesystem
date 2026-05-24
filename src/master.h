@@ -1,3 +1,6 @@
+#ifndef MINI_FS_MASTER_H_
+#define MINI_FS_MASTER_H_
+
 #include <grpcpp/grpcpp.h>
 
 #include <atomic>
@@ -13,13 +16,64 @@ namespace mini_fs {
 
 enum class ServerState { ALIVE, STALE, DEAD };
 
+struct LeaseInfo {
+  std::string primary;
+  std::vector<std::string> secondaries;
+  std::chrono::steady_clock::time_point expiration_time;
+};
+
 struct ChunkServerInfo {
   ServerState state;
   std::chrono::steady_clock::time_point last_heartbeat;
   // 之後還可以放 capacity, used_space 等等
 };
 
+/*
+ * ============================================================================
+ * DEVELOPER NOTE: Forward Declarations and the `friend` Keyword
+ * ============================================================================
+ *
+ * The Core Concept (Implicit Forward Declaration):
+ * In C++, the `friend` keyword inherently acts as an implicit forward
+ * declaration. When the compiler encounters `friend class X;`, it automatically
+ * registers `X` as a valid class within the *current enclosing namespace*,
+ * even if it hasn't seen `X` before.
+ *
+ * 1. When you DO NOT need an explicit forward declaration:
+ *    - Condition: The test class (e.g., MasterServiceTest) and the production
+ *      class (Master) strictly share the EXACT SAME namespace.
+ *    - Why: When the compiler processes `friend class MasterServiceTest;`
+ *      inside `namespace mini_fs`, it implicitly forward-declares
+ *      `mini_fs::MasterServiceTest`. Because the test implementation is wrapped
+ *      inside `namespace mini_fs { ... }`, the compiler perfectly matches them.
+ *    - Action: You can safely omit the standalone `class MasterServiceTest;`
+ *      forward declaration above the production class.
+ *
+ * 2. When you DO need a fully-qualified declaration:
+ *    - Condition: The test class is in the global namespace (or a different
+ *      namespace), while the production class is inside a specific namespace.
+ *    - Why: Without a namespace wrapper, the test class is defined as
+ *      `::MasterServiceTest` (global). However, the `friend class X;` statement
+ *      in the header implicitly creates a completely different, local class
+ *      named `mini_fs::MasterServiceTest`. The compiler treats them as two
+ *      unrelated classes, thus denying your test class access to private
+ * members.
+ *    - Solution: You must bypass the implicit namespace resolution by providing
+ *      an explicit, fully-qualified path: `friend class ::MasterServiceTest;`
+ *
+ * Best Practice:
+ * Always place test fixtures inside the exact same namespace as the production
+ * code. It prevents namespace pollution, avoids ambiguous reference errors,
+ * and keeps header files clean without the need for redundant forward
+ * declarations.
+ * ============================================================================
+ */
+
+// We don't need use explicit forward declaration here because namespace for
+// class and its testing fixture class are identical.
+// class MasterServiceTest;
 class Master : public mini_fs::MasterService::Service {
+  friend class MasterServiceTest;  // why do we need this?
  public:
   Master(bool run_background_threads = true);
   ~Master();
@@ -35,7 +89,7 @@ class Master : public mini_fs::MasterService::Service {
       ::mini_fs::GetChunkLocationReply* response) override;
 
  private:
-  std::unordered_map<std::string, ChunkServerInfo> chunkServerInfo_;
+  std::unordered_map<std::string, ChunkServerInfo> chunk_server_info_;
 
   // key: chunk_handler, val: list of replica locations
   std::unordered_map<std::string, std::vector<std::string>>
@@ -45,6 +99,7 @@ class Master : public mini_fs::MasterService::Service {
 
   std::thread sweeper_thread_;
   void SweeperLoop();
+  std::vector<std::string> GetAliveServers(const std::string& chunk_handle);
 
   std::unique_ptr<MetadataNode> root_;
   std::shared_mutex tree_mtx_;
@@ -55,6 +110,9 @@ class Master : public mini_fs::MasterService::Service {
   // Under the context of testing, we should isolate any failure caused by
   // chunkserver.
   bool run_background_threads_;
+  std::unordered_map<std::string, LeaseInfo> chunk_leases_;
 };
 
 }  // namespace mini_fs
+
+#endif
