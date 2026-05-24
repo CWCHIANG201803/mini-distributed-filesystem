@@ -16,10 +16,9 @@ using ::testing::DoAll;
 using ::testing::Return;
 using ::testing::SetArgReferee;
 
-using namespace mini_fs;
-
 #include "mocks/mock_chunkserver_communicators.h"
 
+namespace mini_fs {
 // ===================================================================
 // 1. Create Mock Service
 // Inherit the gRPC auto-generated Service and use MOCK_METHOD to intercept
@@ -177,3 +176,4 @@ TEST_F(ChunkServerReadTest, ReadChunkSuccess) {
   EXPECT_TRUE(reply.success());
   EXPECT_EQ(reply.data(), "FakeDataFromMock");
 }
+}  // namespace mini_fs

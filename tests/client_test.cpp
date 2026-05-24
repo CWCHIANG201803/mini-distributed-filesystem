@@ -11,8 +11,7 @@ using ::testing::Return;
 
 #include "mocks/mock_client_communicators.h"
 
-using namespace mini_fs;
-
+namespace mini_fs {
 // Mock class name should be unique, othersie, it will lead to unexpected
 // behavior.
 class MockClientMasterService : public mini_fs::MasterService::Service {
@@ -258,3 +257,4 @@ TEST_F(ClientToChunkServerTest, FetchDataSuccess_ReturnsData) {
   EXPECT_TRUE(result);
   EXPECT_EQ(result_data, "Hello Distributed World!");
 }
+}  // namespace mini_fs

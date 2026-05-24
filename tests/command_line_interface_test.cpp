@@ -11,7 +11,7 @@ using ::testing::_;
 using ::testing::HasSubstr;
 using ::testing::Return;
 
-using namespace mini_fs;
+namespace mini_fs {
 
 class CommandLineInterfaceTest : public ::testing::Test {
  protected:
@@ -120,3 +120,4 @@ TEST_F(CommandLineInterfaceTest, CommandRead_MissingArgs_ShowsUsage) {
   EXPECT_THAT(dummy_out_.str(),
               HasSubstr("Usage: read <filename> <offset> <length>"));
 }
+}  // namespace mini_fs
