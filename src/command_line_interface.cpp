@@ -33,12 +33,14 @@ CommandLineInterface::CommandLineInterface(Client& client, std::ostream& out)
     }
 
     std::string chunk_handle;
-    std::vector<std::string> ips;
+    std::string primary_ip;
+    std::vector<std::string> secondary_ips;
     std::string out_data;
-    if (client_.GetChunkLocationFromMaster(filename, 0, chunk_handle, ips) &&
-        !ips.empty()) {
-      if (client_.FetchDataFromChunkServer(ips[0], chunk_handle, offset, length,
-                                           out_data)) {
+    if (client_.GetChunkLocationFromMaster(filename, 0, chunk_handle,
+                                           primary_ip, secondary_ips) &&
+        !secondary_ips.empty()) {
+      if (client_.FetchDataFromChunkServer(primary_ip, chunk_handle, offset,
+                                           length, out_data)) {
         out_ << "[DATA] " << out_data << "\n";
       } else {
         out_ << "[ERROR] Failed to read data from ChunkServer.\n";

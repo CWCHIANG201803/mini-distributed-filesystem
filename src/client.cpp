@@ -54,7 +54,8 @@ bool Client::CreateFile(const std::string& fileName) {
 
 bool Client::GetChunkLocationFromMaster(
     const std::string& filename, int32_t chunk_index,
-    std::string& out_chunk_handle, std::vector<std::string>& out_replica_ips) {
+    std::string& out_chunk_handle, std::string& primary_ip,
+    std::vector<std::string>& secondary_ips) {
   // we will send a request to the master service `GetChunkLocation`
 
   // package input data to request
@@ -77,13 +78,16 @@ bool Client::GetChunkLocationFromMaster(
   }
 
   out_chunk_handle = rep.chunk_handle();
+  primary_ip = rep.primary_location();
   // check if response is as expected and do subsequent action
   LOG_INFO("[Client] Success. The file name "
            << filename << " the chunk handle " << out_chunk_handle);
   LOG_INFO("[Client] The replica locations : ");
-  for (int idx = 0; idx < rep.replica_locations_size(); idx++) {
-    out_replica_ips.push_back(rep.replica_locations(idx));
-    LOG_INFO(out_replica_ips[idx]);
+  LOG_INFO("[Client] Primary : " << primary_ip);
+  LOG_INFO("[Client] Secondary : ");
+  for (int idx = 0; idx < rep.secondary_locations_size(); idx++) {
+    secondary_ips.push_back(rep.secondary_locations(idx));
+    LOG_INFO(secondary_ips[idx]);
   }
 
   return true;

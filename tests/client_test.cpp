@@ -146,7 +146,7 @@ TEST_F(ClientTest, UnableCreateFile) {
   EXPECT_FALSE(result);
 }
 
-TEST_F(ClientTest, GetChunkLocationSuccess_ReturnsHandleAndIPs) {
+TEST_F(ClientTest, GetChunkLocationSuccess_ReturnsHandleAndLocations) {
   // [Arrange] 預期 Client 會去呼叫 Master 詢問位置
   auto mock_master_comm = std::make_unique<MockClientMasterCommunicator>();
   auto mock_cs_comm = std::make_unique<MockClientChunkServerCommunicator>();
@@ -161,28 +161,32 @@ TEST_F(ClientTest, GetChunkLocationSuccess_ReturnsHandleAndIPs) {
 
         // 模擬 Master 查表後，回傳 Chunk Handle 和兩台 ChunkServer 的 IP
         response->set_chunk_handle("chunk-999");
-        response->add_replica_locations("192.168.0.101:50052");
-        response->add_replica_locations("192.168.0.102:50052");
+        response->set_primary_location(
+            "192.168.0.101:50052");  // Set the Primary
+        response->add_secondary_locations("192.168.0.102:50052");
+        response->add_secondary_locations("192.168.0.103:50052");
 
         return ::grpc::Status::OK;
       });
 
   // 準備接收回傳值的變數
   std::string handle;
-  std::vector<std::string> ips;
+  std::string primary_ip;                  // 🌟 Explicit variable for primary
+  std::vector<std::string> secondary_ips;  // 🌟 Explicit vector for secondaries
   client_ = std::make_unique<mini_fs::Client>(std::move(mock_master_comm),
                                               std::move(mock_cs_comm),
                                               "192.168.1.100:50051", 0);
   // [Act] 呼叫 Client 的 API
-  bool result =
-      client_->GetChunkLocationFromMaster("/test_read.txt", 0, handle, ips);
+  bool result = client_->GetChunkLocationFromMaster("/test_read.txt", 0, handle,
+                                                    primary_ip, secondary_ips);
 
   // [Assert] 驗證 Client 是否有把 Master 給的回應正確解析出來
   EXPECT_TRUE(result);
   EXPECT_EQ(handle, "chunk-999");
-  ASSERT_EQ(ips.size(), 2);
-  EXPECT_EQ(ips[0], "192.168.0.101:50052");
-  EXPECT_EQ(ips[1], "192.168.0.102:50052");
+  EXPECT_EQ(primary_ip, "192.168.0.101:50052");
+  ASSERT_EQ(secondary_ips.size(), 2);
+  EXPECT_EQ(secondary_ips[0], "192.168.0.102:50052");
+  EXPECT_EQ(secondary_ips[1], "192.168.0.103:50052");
 }
 
 // Fake ChunkServer Service
