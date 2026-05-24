@@ -20,31 +20,52 @@ CommandLineInterface::CommandLineInterface(Client& client, std::ostream& out)
 
   // write file
   cmd_map_["write"] = [this](std::stringstream& ss) {
-    out_ << "This feature is going to be implemented in task27" << "\n";
+    std::string filename, data;
+    if (!(ss >> filename)) {
+      out_ << "Usage: write <filename> <data_string>\n";
+      return;
+    }
+    std::getline(ss >> std::ws, data);  // 抓取剩下的字串
+
+    // 🌟 關鍵改動：直接調用封裝好的 Write API
+    // 在簡單的 CLI 中，我們預設從 offset 0 開始寫入
+    size_t offset = 0;
+    ::grpc::Status status = client_.WriteFile(filename, data, offset);
+
+    if (status.ok()) {
+      out_ << "[SUCCESS] Wrote " << data.length() << " bytes to " << filename
+           << "\n";
+    } else {
+      // 透過 gRPC Status 拿到詳細的錯誤訊息，這比單純的 bool 好用多了
+      out_ << "[ERROR] Write failed: " << status.error_message()
+           << " (Code: " << status.error_code() << ")\n";
+    }
   };
 
   // read chunk
   cmd_map_["read"] = [this](std::stringstream& ss) {
-    std::string filename;
+    std::string file_name;
     int offset, length;
-    if (!(ss >> filename >> offset >> length)) {
+    if (!(ss >> file_name >> offset >> length)) {
       out_ << "Usage: read <filename> <offset> <length>\n";
       return;
     }
 
     std::string chunk_handle;
-    std::vector<std::string> ips;
+    std::string primary_ip;
+    std::vector<std::string> secondary_ips;
     std::string out_data;
-    if (client_.GetChunkLocationFromMaster(filename, 0, chunk_handle, ips) &&
-        !ips.empty()) {
-      if (client_.FetchDataFromChunkServer(ips[0], chunk_handle, offset, length,
-                                           out_data)) {
-        out_ << "[DATA] " << out_data << "\n";
-      } else {
-        out_ << "[ERROR] Failed to read data from ChunkServer.\n";
-      }
+
+    ::grpc::Status status =
+        client_.ReadFile(file_name, offset, length, out_data);
+
+    if (status.ok()) {
+      out_ << "[SUCCESS] Read " << length << " bytes from " << file_name
+           << "\n";
     } else {
-      out_ << "[ERROR] Could not get location for " << filename << "\n";
+      // 透過 gRPC Status 拿到詳細的錯誤訊息，這比單純的 bool 好用多了
+      out_ << "[ERROR] Read failed: " << status.error_message()
+           << " (Code: " << status.error_code() << ")\n";
     }
   };
 }

@@ -16,10 +16,9 @@ using ::testing::DoAll;
 using ::testing::Return;
 using ::testing::SetArgReferee;
 
-using namespace mini_fs;
-
 #include "mocks/mock_chunkserver_communicators.h"
 
+namespace mini_fs {
 // ===================================================================
 // 1. Create Mock Service
 // Inherit the gRPC auto-generated Service and use MOCK_METHOD to intercept
@@ -126,20 +125,34 @@ TEST_F(ChunkServerWriteTest, WriteNewChunkSuccessfully) {
       .Times(1)
       .WillOnce(testing::Return(true));  // 假裝寫入成功
 
+  // stage 1: data flow
+  ::grpc::ServerContext push_context;
+  mini_fs::PushDataRequest push_req;
+  push_req.set_chunk_handle("chunk-1001");
+  push_req.set_data_id("test-uuid-999");  // 發一張號碼牌
+  push_req.set_data(write_string);
+  mini_fs::PushDataReply push_rep;
+
+  // 先打 PushData 讓 Server 把資料存進 StagingBuffer
+  chunk_server_->PushData(&push_context, &push_req, &push_rep);
+  EXPECT_TRUE(push_rep.success());
+
+  // stage 2 : write data to replica
   ::grpc::ServerContext context;
-  mini_fs::WriteChunkRequest req;
-  req.set_chunk_handle("chunk-1001");
-  req.set_offset(0);
-  req.set_data(write_string);
-  mini_fs::WriteChunkReply rep;
+  mini_fs::WriteChunkRequest write_req;
+  write_req.set_chunk_handle("chunk-1001");
+  write_req.set_data_id("test-uuid-999");  // 發一張號碼牌
+  write_req.set_offset(0);
+  mini_fs::WriteChunkReply write_rep;
 
   // [Act] 呼叫 ChunkServer
-  ::grpc::Status status = chunk_server_->WriteChunk(&context, &req, &rep);
+  ::grpc::Status status =
+      chunk_server_->WriteChunk(&context, &write_req, &write_rep);
 
   // [Assert] 驗證回傳值
   EXPECT_TRUE(status.ok());
-  EXPECT_TRUE(rep.success());
-  EXPECT_EQ(rep.bytes_written(), write_string_bytes);
+  EXPECT_TRUE(write_rep.success());
+  EXPECT_EQ(write_rep.bytes_written(), write_string_bytes);
 }
 
 class ChunkServerReadTest : public ::testing::Test {
@@ -177,3 +190,4 @@ TEST_F(ChunkServerReadTest, ReadChunkSuccess) {
   EXPECT_TRUE(reply.success());
   EXPECT_EQ(reply.data(), "FakeDataFromMock");
 }
+}  // namespace mini_fs

@@ -11,7 +11,7 @@ using ::testing::_;
 using ::testing::HasSubstr;
 using ::testing::Return;
 
-using namespace mini_fs;
+namespace mini_fs {
 
 class CommandLineInterfaceTest : public ::testing::Test {
  protected:
@@ -61,53 +61,67 @@ TEST_F(CommandLineInterfaceTest, CommandCreate_MissingArgs_ShowsUsage) {
 }
 
 // // 📖 說明文件 3：如何寫入檔案 (完全體)
-// TEST_F(CommandLineInterfaceTest, CommandWrite_ValidInput) {
-//   // [Arrange] 準備專屬的劇本演員
-//   auto mock_master = std::make_unique<MockClientMasterCommunicator>();
-//   auto mock_cs = std::make_unique<MockClientChunkServerCommunicator>();
+TEST_F(CommandLineInterfaceTest, CommandWrite_ValidInput) {
+  auto mock_master = std::make_unique<MockClientMasterCommunicator>();
+  auto mock_cs = std::make_unique<MockClientChunkServerCommunicator>();
 
-//   // 劇本 1：預期 CLI 會去問 Master「檔案在哪裡？」
-//   EXPECT_CALL(*mock_master,
-//               GetChunkLocation(testing::_, testing::_, testing::_))
-//       .WillOnce([](::grpc::ClientContext*,
-//                    const ::gfs::GetChunkLocationRequest&,
-//                    ::gfs::GetChunkLocationReply* response) {
-//         response->set_chunk_handle("mock-chunk-999");
-//         response->add_replica_locations(
-//             "192.168.1.100:50052");  // 給一個假的 IP
-//         return ::grpc::Status::OK;
-//       });
+  // 保存指標以便後續設定 EXPECT_CALL (因為 unique_ptr 會被 move 走)
+  auto* master_ptr = mock_master.get();
+  auto* cs_ptr = mock_cs.get();
 
-//   // 劇本 2：預期 CLI 拿到 IP 後，會直接向 ChunkServer 寫入資料
-//   EXPECT_CALL(*mock_cs, WriteChunk("192.168.1.100:50052", testing::_,
-//                                    testing::_, testing::_))
-//       .WillOnce([](const std::string&, ::grpc::ClientContext*,
-//                    const ::gfs::WriteChunkRequest& req,
-//                    ::gfs::WriteChunkReply* response) {
-//         // 驗證 CLI 有沒有乖乖把資料送過來
-//         EXPECT_EQ(req.data(), "Hello World!");
+  std::string target_primary = "192.168.1.100:50052";
+  std::vector<std::string> target_secondaries = {"192.168.3.100:50052",
+                                                 "192.168.4.100:50052"};
 
-//         response->set_success(true);
-//         response->set_bytes_written(req.data().length());
-//         return ::grpc::Status::OK;
-//       });
+  // --- 劇本 1：Master 告知位置 ---
+  EXPECT_CALL(*master_ptr, GetChunkLocation(_, _, _))
+      .WillOnce([&](::grpc::ClientContext*,
+                    const ::mini_fs::GetChunkLocationRequest&,
+                    ::mini_fs::GetChunkLocationReply* response) {
+        response->set_chunk_handle("mock-chunk-999");
+        response->set_primary_location(target_primary);
+        for (const auto& ip : target_secondaries)
+          response->add_secondary_locations(ip);
+        return ::grpc::Status::OK;
+      });
 
-//   // 把設定好的 Mock 塞給全新的 Client
-//   Client test_client(std::move(mock_master), std::move(mock_cs),
-//   "TestClient",
-//                      0);
+  // --- 劇本 2：Data Flow (PushData) ---
+  // 預期會對 Primary + 2 個 Secondary 同時發送，總共 3 次
+  EXPECT_CALL(*cs_ptr, PushData(_, _, _, _))
+      .Times(3)
+      .WillRepeatedly([](const std::string& ip, ::grpc::ClientContext*,
+                         const ::mini_fs::PushDataRequest& req,
+                         ::mini_fs::PushDataReply* response) {
+        EXPECT_EQ(req.data(), "Hello World!");  // 驗證資料確實送到了暫存區
+        response->set_success(true);
+        response->set_bytes_written(req.data().length());
+        return ::grpc::Status::OK;
+      });
 
-//   // 我們自己建一個 dummy_out 來攔截螢幕輸出
-//   std::ostringstream dummy_out;
-//   CommandLineInterface cli(test_client, dummy_out);
+  // --- 劇本 3：Control Flow (WriteChunk) ---
+  // 預期只會對 Primary 下指令
+  EXPECT_CALL(*cs_ptr, WriteChunk(target_primary, _, _, _))
+      .WillOnce([](const std::string&, ::grpc::ClientContext*,
+                   const ::mini_fs::WriteChunkRequest& req,
+                   ::mini_fs::WriteChunkReply* response) {
+        EXPECT_EQ(req.chunk_handle(), "mock-chunk-999");
+        // 注意：新版 WriteChunkRequest 沒有 .data() 了，我們驗證 offset
+        EXPECT_EQ(req.offset(), 0);
+        response->set_success(true);
+        response->set_bytes_written(12);
+        return ::grpc::Status::OK;
+      });
 
-//   // [Act] 模擬使用者打 write 指令
-//   cli.ExecuteLine("write /docs/my_file.txt Hello World!");
+  // 注入 Mock 並執行
+  mini_fs::Client test_client(std::move(mock_master), std::move(mock_cs),
+                              "TestClient", 0);
+  std::ostringstream dummy_out;
+  CommandLineInterface cli(test_client, dummy_out);
 
-//   // [Assert] 驗證螢幕輸出是否正確 (12 bytes 是 "Hello World!" 的長度)
-//   EXPECT_THAT(dummy_out.str(), testing::HasSubstr("[SUCCESS] Wrote 12
-//   bytes"));
-// }
+  cli.ExecuteLine("write /docs/my_file.txt Hello World!");
+
+  EXPECT_THAT(dummy_out.str(), testing::HasSubstr("[SUCCESS] Wrote 12 bytes"));
+}
 
 // 📖 說明文件 4：如何讀取檔案
 TEST_F(CommandLineInterfaceTest, CommandRead_MissingArgs_ShowsUsage) {
@@ -120,3 +134,4 @@ TEST_F(CommandLineInterfaceTest, CommandRead_MissingArgs_ShowsUsage) {
   EXPECT_THAT(dummy_out_.str(),
               HasSubstr("Usage: read <filename> <offset> <length>"));
 }
+}  // namespace mini_fs

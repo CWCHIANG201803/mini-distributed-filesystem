@@ -8,6 +8,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # 1. 尋找 gRPC 與 Protobuf 套件
 find_package(gRPC CONFIG REQUIRED)
 find_package(Protobuf CONFIG REQUIRED)
+find_package(Boost REQUIRED COMPONENTS uuid)
 
 # 2. 定義 proto 檔案路徑與生成的 C++ 檔案路徑
 set(PROTO_FILE "${CMAKE_CURRENT_SOURCE_DIR}/mini_fs.proto")
@@ -28,8 +29,12 @@ add_custom_command(
     DEPENDS "${PROTO_FILE}"
 )
 
+add_library(utils_lib src/utils/utils.cpp)
+target_include_directories(utils_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(utils_lib PUBLIC Boost::uuid)
+
 # generate executable
-add_executable(chunkserver src/chunkserver.cpp src/chunkserver_main.cpp src/local_file_system.cpp ${PROTO_SRC} ${GRPC_SRC})
+add_executable(chunkserver src/chunkserver.cpp src/chunkserver_main.cpp src/local_file_system.cpp src/staging_buffer.cpp ${PROTO_SRC} ${GRPC_SRC})
 # link required libraries
 target_link_libraries(chunkserver PRIVATE gRPC::grpc++ protobuf::libprotobuf)
 # add build to search path so that #include "mini_fs.grpc.pb.h" can work
@@ -41,7 +46,7 @@ target_link_libraries(master PRIVATE gRPC::grpc++ protobuf::libprotobuf)
 target_include_directories(master PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/src")
 
 add_executable(client src/client.cpp src/client_main.cpp src/command_line_interface.cpp ${PROTO_SRC} ${GRPC_SRC})
-target_link_libraries(client PRIVATE gRPC::grpc++ protobuf::libprotobuf)
+target_link_libraries(client PRIVATE gRPC::grpc++ protobuf::libprotobuf utils_lib)
 target_include_directories(client PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/src")
 
 add_executable(main main.cpp)
@@ -62,13 +67,16 @@ add_executable(mini_fs_test
                 tests/local_file_system_integration_test.cpp
                 tests/client_test.cpp
                 tests/command_line_interface_test.cpp
+                tests/staging_buffer_test.cpp
                 src/master.cpp
                 src/chunkserver.cpp
                 src/namespace_manager.cpp
                 src/local_file_system.cpp
                 src/client.cpp
                 src/command_line_interface.cpp
+                src/staging_buffer.cpp
                 ${PROTO_SRC} ${GRPC_SRC}
+
     )
 
 # 4. 連結 gtest 函式庫，以及原本的 gRPC 依賴
@@ -78,6 +86,7 @@ target_link_libraries(mini_fs_test PRIVATE
     gRPC::grpc++
     protobuf::libprotobuf
     GTest::gmock
+    utils_lib
 )
 target_include_directories(mini_fs_test PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
 

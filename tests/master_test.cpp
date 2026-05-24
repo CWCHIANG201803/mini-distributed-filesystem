@@ -4,8 +4,55 @@
 
 #include "utils/logger.h"
 
-using namespace mini_fs;
+/*
+Developer Note: Why Wrap Test Classes in Namespaces?
+Context:
+When using the friend class pattern to test private members of a class (e.g.,
+Master), we often encounter an "ambiguous reference" compilation error (e.g.,
+reference to 'MasterServiceTest' is ambiguous).
 
+Root Cause (The Namespace Collision Trap):
+
+The Forward Declaration: In the production header file (master.h), class
+MasterServiceTest; is forward-declared inside namespace mini_fs. To the
+compiler, its fully qualified name is mini_fs::MasterServiceTest.
+
+The Test Implementation: In the test file (master_test.cpp), defining class
+MasterServiceTest without an explicit namespace block automatically places it in
+the global namespace (::MasterServiceTest).
+
+The Illusion of using namespace: Writing using namespace mini_fs; only imports
+existing symbols into the current scope for convenience; it does not place newly
+defined classes into the mini_fs namespace.
+
+The Ambiguity: When the Google Test macro TEST_F(MasterServiceTest, ...)
+expands, the compiler searches for the class name. It finds both the global
+::MasterServiceTest (the one just defined) and the imported
+mini_fs::MasterServiceTest (the forward declaration from the header). Unable to
+decide which one to use, the compiler panics and throws an ambiguous reference
+error.
+
+The Solution:
+Instead of using using namespace mini_fs;, explicitly wrap the entire test
+fixture and all TEST_F cases inside a namespace mini_fs { ... } block.
+
+Why is this a Best Practice in C++?
+
+Precise Friend Mapping: It explicitly informs the compiler that the test class
+being implemented is the exact same mini_fs::MasterServiceTest declared as a
+friend in the header, successfully unlocking access to private members.
+
+Prevents Global Pollution: It keeps the global namespace clean, ensuring the
+test code shares the exact same scoping and symbol resolution rules as the
+production code.
+
+Avoids ODR (One Definition Rule) Violations: In large-scale distributed systems,
+keeping test helpers, fixtures, and mocks encapsulated within specific (or
+anonymous) namespaces prevents the linker from confusing identically named
+helper classes across different translation units (test files).
+*/
+
+namespace mini_fs {
 class MasterServiceTest : public ::testing::Test {
  protected:
   // Variables here will be freshly instantiated before each TEST_F runs,
@@ -29,6 +76,24 @@ class MasterServiceTest : public ::testing::Test {
     request_.set_filename("/client/data.txt");
   }
 
+  void SetupDeadServersForChunk(const std::string& file_name,
+                                const std::string& chunk_handle) {
+    // 1. 把 chunk handle 塞給檔案
+    MetadataNode* node = master_.namespace_manager_.FindNode(file_name);
+    if (node) {
+      node->chunk_handles.push_back(chunk_handle);
+    }
+
+    // 2. 竄改副本名單
+    master_.chunk_handler_replica_map_[chunk_handle] = {
+        "192.168.1.101:50052", "192.168.1.102:50052", "192.168.1.103:50052"};
+
+    // 3. 假裝這三台機器都死了
+    master_.chunk_server_info_["192.168.1.101:50052"].state = ServerState::DEAD;
+    master_.chunk_server_info_["192.168.1.102:50052"].state = ServerState::DEAD;
+    master_.chunk_server_info_["192.168.1.103:50052"].state = ServerState::DEAD;
+  }
+
   // Helper function to simulate ChunkServers sending heartbeats
   void RegisterFakeChunkServers(int count) {
     for (int i = 1; i <= count; ++i) {
@@ -39,6 +104,14 @@ class MasterServiceTest : public ::testing::Test {
                                 ":50051");
       master_.SendHeartbeat(&hb_context, &hb_req, &hb_reply);
     }
+  }
+
+  void CreateFakeFile(const std::string& file_name) {
+    mini_fs::CreateFileRequest create_req;
+    create_req.set_filename(file_name);
+    mini_fs::CreateFileReply create_rep;
+    ::grpc::ServerContext create_context;
+    master_.CreateFile(&create_context, &create_req, &create_rep);
   }
 };
 
@@ -147,7 +220,7 @@ TEST_F(MasterServiceTest, GetChunkLocationSuccess) {
   // 3. 驗證查表結果！
   EXPECT_TRUE(status.ok());
   EXPECT_EQ(reply.chunk_handle(), expected_handle);
-  EXPECT_GT(reply.replica_locations_size(), 0);  // 確保有拿到至少一個 IP
+  EXPECT_GT(reply.secondary_locations_size(), 0);  // 確保有拿到至少一個 IP
 }
 
 TEST_F(MasterServiceTest, GetChunkLocationFileNotFound) {
@@ -169,3 +242,94 @@ TEST_F(MasterServiceTest, GetChunkLocationFileNotFound) {
   // 建議在實作時回傳 NOT_FOUND，讓 Client 知道是檔案不存在
   EXPECT_EQ(status.error_code(), grpc::StatusCode::NOT_FOUND);
 }
+
+TEST_F(MasterServiceTest, GetChunkLocation_GrantsNewLeaseSuccessfully) {
+  // [Arrange]
+  // 1. Register 3 alive ChunkServers via Heartbeat
+  RegisterFakeChunkServers(3);
+
+  // 2. Create a file (Assume it creates chunk index 0)
+  CreateFakeFile("/docs/lease_test.txt");
+
+  // [Act] Client requests chunk location for the first time
+  mini_fs::GetChunkLocationRequest req;
+  req.set_filename("/docs/lease_test.txt");
+  req.set_chunk_index(0);
+  mini_fs::GetChunkLocationReply rep;
+  ::grpc::ServerContext context;
+
+  ::grpc::Status status = master_.GetChunkLocation(&context, &req, &rep);
+
+  // [Assert]
+  EXPECT_TRUE(status.ok());
+  EXPECT_FALSE(rep.chunk_handle().empty());
+
+  // Verify Lease Assignment
+  EXPECT_FALSE(rep.primary_location().empty());
+  EXPECT_EQ(rep.secondary_locations_size(),
+            2);  // Should have exactly 2 secondaries
+
+  // Ensure primary is not inside the secondaries list
+  for (const auto& secondary : rep.secondary_locations()) {
+    EXPECT_NE(rep.primary_location(), secondary);
+  }
+}
+
+TEST_F(MasterServiceTest, GetChunkLocation_ReusesExistingLease) {
+  // [Arrange] Setup is similar to the first test
+  // (Assume file is created and chunk is on 3 alive servers...)
+
+  // [Arrange]
+  // 1. Register 3 alive ChunkServers via Heartbeat
+  RegisterFakeChunkServers(3);
+
+  // 2. Create a file (Assume it creates chunk index 0)
+  CreateFakeFile("/docs/lease_test.txt");
+
+  mini_fs::GetChunkLocationRequest req;
+  req.set_filename("/docs/lease_test.txt");
+  req.set_chunk_index(0);
+
+  // Call it the FIRST time
+  mini_fs::GetChunkLocationReply rep1;
+  ::grpc::ServerContext context1;
+  master_.GetChunkLocation(&context1, &req, &rep1);
+  std::string first_primary = rep1.primary_location();
+
+  // [Act] Call it a SECOND time immediately (well within 60 seconds)
+  mini_fs::GetChunkLocationReply rep2;
+  ::grpc::ServerContext context2;
+  ::grpc::Status status = master_.GetChunkLocation(&context2, &req, &rep2);
+
+  // [Assert] The master MUST return the exact same primary and secondaries
+  EXPECT_TRUE(status.ok());
+  EXPECT_EQ(rep2.primary_location(), first_primary);
+  EXPECT_EQ(rep2.secondary_locations_size(), rep1.secondary_locations_size());
+}
+
+TEST_F(MasterServiceTest, GetChunkLocation_FailsWhenAllServersDead) {
+  // [Arrange]
+  // File exists, BUT we simulate that NO chunk servers have sent heartbeats
+  // recently, so their states are NOT 'ALIVE'.
+
+  // (Assume file "/docs/dead_test.txt" is created, but servers are dead)
+  CreateFakeFile("/docs/dead_test.txt");
+
+  // padding node for fake chunk
+  SetupDeadServersForChunk("/docs/dead_test.txt", "chunk-dead-999");
+
+  mini_fs::GetChunkLocationRequest req;
+  req.set_filename("/docs/dead_test.txt");
+  req.set_chunk_index(0);
+  mini_fs::GetChunkLocationReply rep;
+  ::grpc::ServerContext context;
+
+  // [Act]
+  ::grpc::Status status = master_.GetChunkLocation(&context, &req, &rep);
+
+  // [Assert] Should return UNAVAILABLE
+  EXPECT_FALSE(status.ok());
+  EXPECT_EQ(status.error_code(), ::grpc::StatusCode::UNAVAILABLE);
+  EXPECT_EQ(status.error_message(), "There is no server alive");
+}
+}  // namespace mini_fs

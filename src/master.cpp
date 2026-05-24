@@ -31,7 +31,8 @@ void Master::SweeperLoop() {
     {
       std::unique_lock<std::shared_mutex> lock(mtx_);
 
-      for (auto it = chunkServerInfo_.begin(); it != chunkServerInfo_.end();) {
+      for (auto it = chunk_server_info_.begin();
+           it != chunk_server_info_.end();) {
         auto& info = it->second;
         auto duration =
             std::chrono::duration_cast<std::chrono::seconds>(
@@ -49,7 +50,7 @@ void Master::SweeperLoop() {
         if ((info.state == ServerState::STALE && duration > 600) ||
             info.state == ServerState::DEAD) {
           // delete the dead server and move to the next legal target
-          it = chunkServerInfo_.erase(it);
+          it = chunk_server_info_.erase(it);
         } else {
           it++;
         }
@@ -65,7 +66,7 @@ void Master::SweeperLoop() {
   // the request comes from the chunk server
   {
     std::unique_lock<std::shared_mutex> lock(mtx_);
-    chunkServerInfo_[request->chunkserver_id()] =
+    chunk_server_info_[request->chunkserver_id()] =
         ChunkServerInfo{ServerState::ALIVE, std::chrono::steady_clock::now()};
   }
 
@@ -116,7 +117,7 @@ void Master::SweeperLoop() {
   std::vector<std::string> alive_servers;
   {
     std::unique_lock<std::shared_mutex> lock(mtx_);
-    for (auto& [id, serverInfo] : chunkServerInfo_) {
+    for (auto& [id, serverInfo] : chunk_server_info_) {
       if (serverInfo.state == ServerState::ALIVE) alive_servers.push_back(id);
     }
   }
@@ -153,14 +154,6 @@ void Master::SweeperLoop() {
     ::grpc::ServerContext* context,
     const ::mini_fs::GetChunkLocationRequest* request,
     ::mini_fs::GetChunkLocationReply* response) {
-  /*
-  request
-    # file name
-    # chunk index
-  reply
-    # chunk_handle
-    # replica_locations
-  */
   {
     std::unique_lock<std::shared_mutex> lock(mtx_);
     std::string file_name = request->filename();
@@ -176,12 +169,49 @@ void Master::SweeperLoop() {
     }
     std::string chunk_handle = node->chunk_handles[request->chunk_index()];
     response->set_chunk_handle(chunk_handle);
-    if (chunk_handler_replica_map_.count(chunk_handle) > 0) {
-      for (const std::string& location :
-           chunk_handler_replica_map_[chunk_handle])
-        response->add_replica_locations(location);
+
+    // now, let's check the lease info
+    // either no lease or lease is expired
+    if (!chunk_leases_.count(chunk_handle) ||
+        std::chrono::steady_clock::now() >
+            chunk_leases_[chunk_handle].expiration_time) {
+      std::vector<std::string> alive_servers = GetAliveServers(chunk_handle);
+
+      if (alive_servers.empty()) {
+        return ::grpc::Status(::grpc::StatusCode::UNAVAILABLE,
+                              "There is no server alive");
+      }
+
+      // Why picking the last alive server as primary?
+      // It is expedient; the rule will be refined later
+      chunk_leases_[chunk_handle].primary = alive_servers.back();
+      alive_servers.pop_back();
+      chunk_leases_[chunk_handle].secondaries =
+          std::move(alive_servers);  // secondary
+      chunk_leases_[chunk_handle].expiration_time =
+          std::chrono::steady_clock::now() +
+          std::chrono::seconds(60);  // expiration time
+    }
+
+    // prepare the response
+    LeaseInfo lease_info = chunk_leases_[chunk_handle];
+    response->set_primary_location(lease_info.primary);
+    for (const std::string& secondary_ip : lease_info.secondaries) {
+      response->add_secondary_locations(secondary_ip);
     }
   }
 
   return ::grpc::Status::OK;
+}
+
+std::vector<std::string> Master::GetAliveServers(
+    const std::string& chunk_handle) {
+  std::vector<std::string> alive_servers;
+  for (const std::string& location : chunk_handler_replica_map_[chunk_handle]) {
+    if (chunk_server_info_[location].state == ServerState::ALIVE) {
+      alive_servers.push_back(location);
+    }
+  }
+
+  return alive_servers;
 }

@@ -6,6 +6,8 @@
 
 using namespace mini_fs;
 
+namespace mini_fs {
+
 // Test Fixture for NamespaceManager
 // Ensures a clean, empty directory tree (root_) for every single test case.
 class NamespaceManagerTest : public ::testing::Test {
@@ -81,3 +83,4 @@ TEST_F(NamespaceManagerTest, DistinguishFileTypeCorrectly) {
   EXPECT_EQ(nm_.FindNode("/vcpkg")->type, NodeType::DIRECTORY);
   EXPECT_EQ(nm_.FindNode("/vcpkg.json")->type, NodeType::FILE);
 }
+}  // namespace mini_fs

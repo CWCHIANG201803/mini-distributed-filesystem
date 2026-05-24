@@ -7,6 +7,7 @@
 
 #include "file_system.h"
 #include "mini_fs.grpc.pb.h"
+#include "staging_buffer.h"
 
 namespace mini_fs {
 
@@ -74,6 +75,9 @@ class ChunkServer : public mini_fs::ChunkServerService::Service {
   ::grpc::Status ReadChunk(::grpc::ServerContext* context,
                            const ::mini_fs::ReadChunkRequest* request,
                            ::mini_fs::ReadChunkReply* response) override;
+  ::grpc::Status PushData(::grpc::ServerContext* context,
+                          const ::mini_fs::PushDataRequest* request,
+                          ::mini_fs::PushDataReply* response) override;
 
  private:
   std::unique_ptr<mini_fs::MasterService::Stub> stub_;
@@ -81,6 +85,7 @@ class ChunkServer : public mini_fs::ChunkServerService::Service {
   std::string serverAddress_;
   std::shared_ptr<IFileSystem> fs_;
   std::unique_ptr<ChunkServerMasterCommunicator> master_comm_;
+  StagingBuffer stag_buffer_;
 };
 
 }  // namespace mini_fs
