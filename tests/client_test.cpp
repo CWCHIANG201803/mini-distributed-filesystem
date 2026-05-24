@@ -188,6 +188,87 @@ TEST_F(ClientTest, GetChunkLocationSuccess_ReturnsHandleAndLocations) {
   EXPECT_EQ(secondary_ips[1], "192.168.0.103:50052");
 }
 
+TEST_F(ClientTest, WriteFileSuccess) {
+  auto mock_master_comm = std::make_unique<MockClientMasterCommunicator>();
+  auto mock_cs_comm = std::make_unique<MockClientChunkServerCommunicator>();
+
+  EXPECT_CALL(*mock_master_comm, CreateFile(_, _, _))
+      .Times(1)
+      .WillOnce([](::grpc::ClientContext* context,
+                   const ::mini_fs::CreateFileRequest& request,
+                   ::mini_fs::CreateFileReply* response) {
+        EXPECT_EQ(request.filename(), "/a/b/c.txt");
+
+        response->set_chunk_handle("chunk-1001");
+        response->add_replica_locations("192.168.0.101:50051");
+        response->add_replica_locations("192.168.0.102:50051");
+        response->add_replica_locations("192.168.0.103:50051");
+
+        // Set success flag to true.
+        response->set_success(true);
+
+        return ::grpc::Status::OK;
+      });
+
+  EXPECT_CALL(*mock_master_comm, GetChunkLocation(_, _, _))
+      .Times(1)
+      .WillOnce([](::grpc::ClientContext* context,
+                   const mini_fs::GetChunkLocationRequest& request,
+                   ::mini_fs::GetChunkLocationReply* response) {
+        EXPECT_EQ(request.filename(), "/a/b/c.txt");
+
+        response->set_chunk_handle("chunk-1001");
+        response->set_primary_location("192.168.0.101:50051");
+        response->add_secondary_locations("192.168.0.102:50051");
+        response->add_secondary_locations("192.168.0.103:50051");
+
+        // Set success flag to true.
+        response->set_success(true);
+
+        return ::grpc::Status::OK;
+      });
+
+  EXPECT_CALL(*mock_cs_comm, PushData(_, _, _, _))
+      .Times(3)
+      .WillRepeatedly([](const std::string& chunkserver_ip,
+                         grpc::ClientContext* context,
+                         const ::mini_fs::PushDataRequest& request,
+                         ::mini_fs::PushDataReply* reply) {
+        // 必須設定 success 為 true 並回傳 OK
+        reply->set_success(true);
+        return ::grpc::Status::OK;
+      });
+
+  // 🌟 [Control Flow] 模擬發送寫入指令給 Primary
+  EXPECT_CALL(*mock_cs_comm, WriteChunk(_, _, _, _))
+      .Times(1)  // 注意：寫入指令只要發給 Primary 一次就好！
+      .WillOnce([](const std::string& chunkserver_ip,
+                   grpc::ClientContext* context,
+                   const ::mini_fs::WriteChunkRequest& request,
+                   ::mini_fs::WriteChunkReply* reply) {
+        // 驗證是不是真的發給 Primary
+        EXPECT_EQ(chunkserver_ip, "192.168.0.101:50051");
+
+        reply->set_success(true);
+        reply->set_bytes_written(17);  // "how are you doing" 的長度
+        return ::grpc::Status::OK;
+      });
+
+  // [Act]
+  client_ = std::make_unique<mini_fs::Client>(std::move(mock_master_comm),
+                                              std::move(mock_cs_comm),
+                                              "192.168.1.100:50051", 0);
+
+  bool create_result = client_->CreateFile("/a/b/c.txt");
+  EXPECT_TRUE(create_result);
+
+  ::grpc::Status status =
+      client_->WriteFile("/a/b/c.txt", "how are you doing", 0);
+
+  // [Assert] 驗證 WriteFile 是否成功跑完所有流程
+  EXPECT_TRUE(status.ok());
+}
+
 // Fake ChunkServer Service
 class MockClientChunkServerService
     : public mini_fs::ChunkServerService::Service {

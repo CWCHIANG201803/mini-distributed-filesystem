@@ -30,5 +30,10 @@ class MockClientChunkServerCommunicator : public ClientChunkServerCommunicator {
               (const std::string&, grpc::ClientContext*,
                const mini_fs::WriteChunkRequest&, mini_fs::WriteChunkReply*),
               (override));
+
+  MOCK_METHOD(grpc::Status, PushData,
+              (const std::string&, grpc::ClientContext*,
+               const mini_fs::PushDataRequest&, mini_fs::PushDataReply*),
+              (override));
 };
 }  // namespace mini_fs

@@ -53,6 +53,10 @@ class ClientChunkServerCommunicator {
                                   grpc::ClientContext* context,
                                   const mini_fs::WriteChunkRequest& request,
                                   mini_fs::WriteChunkReply* reply) = 0;
+  virtual grpc::Status PushData(const std::string& chunkserver_ip,
+                                grpc::ClientContext* context,
+                                const mini_fs::PushDataRequest& request,
+                                mini_fs::PushDataReply* reply) = 0;
 
  private:
   std::unique_ptr<mini_fs::ChunkServerService::Stub> stub_;
@@ -75,6 +79,14 @@ class GrpcClientChunkServerCommunicator : public ClientChunkServerCommunicator {
                           const mini_fs::WriteChunkRequest& request,
                           mini_fs::WriteChunkReply* reply) override {
     return stub_->WriteChunk(context, request, reply);
+  }
+
+  grpc::Status PushData(const std::string& ip, grpc::ClientContext* context,
+                        const mini_fs::PushDataRequest& request,
+                        mini_fs::PushDataReply* reply) override {
+    auto channel = grpc::CreateChannel(ip, grpc::InsecureChannelCredentials());
+    auto stub = mini_fs::ChunkServerService::NewStub(channel);
+    return stub->PushData(context, request, reply);
   }
 
  private:
@@ -109,6 +121,13 @@ class Client {
                   int retry_delay_ms = 3000);
   bool CreateFile(const std::string& fileName);
 
+  std::string GetChunkHandle(const std::string& file_name) const {
+    return chunk_handle_replica_map_.at(file_name).first;
+  }
+
+  std::vector<std::string> GetReplicas(const std::string& file_name) const {
+    return chunk_handle_replica_map_.at(file_name).second;
+  }
   bool GetChunkLocationFromMaster(const std::string& filename,
                                   int32_t chunk_index,
                                   std::string& out_chunk_handle,
@@ -118,11 +137,24 @@ class Client {
   bool FetchDataFromChunkServer(const std::string& chunkserver_ip,
                                 const std::string& handle, int offset,
                                 int length, std::string& out_data);
+  bool InternalPushData(const std::string& ip, const std::string& chunk_handle,
+                        const std::string& data_id, const std::string& data);
+
+  bool InternalSendWriteCommand(
+      const std::string& primary_ip, const std::string& chunk_handle,
+      const std::string& data_id,  // token
+      size_t offset,
+      const std::vector<std::string>& secondary_ips);  // list of secondaries
+
+  ::grpc::Status WriteFile(const std::string& file_name,
+                           const std::string& data, size_t offset);
 
  private:
   std::unique_ptr<ClientMasterCommunicator> master_comm_;
   std::unique_ptr<ClientChunkServerCommunicator> cs_comm_;
   std::string clientAddress_;
+  std::map<std::string, std::pair<std::string, std::vector<std::string>>>
+      chunk_handle_replica_map_;
   int retry_delay_ms_;
 };
 }  // namespace mini_fs
