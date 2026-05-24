@@ -60,6 +60,7 @@ message GetChunkLocationReply {
 service ChunkServerService {
     rpc WriteChunk(WriteChunkRequest) returns (WriteChunkReply) {}
     rpc ReadChunk(ReadChunkRequest) returns (ReadChunkReply) {}
+    rpc PushData(PushDataRequest) returns (PushDataReply) {}
 }
 
 message WriteChunkRequest {
@@ -84,4 +85,16 @@ message ReadChunkRequest {
 message ReadChunkReply {
   string data = 1; // the read content
   bool success = 2;
+}
+
+// client to chunk server
+message PushDataRequest {
+    string chunk_handle = 1; // target Chunk
+    string data_id = 2;      // 🎟️ token (Client 產生的 UUID，讓寫入時可以認領)
+    bytes data = 3;          // 💽 real data (use bytes for better compatibility)
+}
+
+message PushDataReply {
+    bool success = 1;
+    int32 bytes_written = 2;
 }
