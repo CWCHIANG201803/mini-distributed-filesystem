@@ -259,3 +259,44 @@ bool Client::InternalSendWriteCommand(
 
   return ::grpc::Status::OK;
 }
+
+::grpc::Status Client::ReadFile(const std::string& file_name, int offset,
+                                int length, std::string& out_data) {
+  size_t chunk_index = offset / kChunkSize;  // to master
+  size_t offset_in_chunk = offset % kChunkSize;
+  if (offset_in_chunk + length > kChunkSize) {
+    return ::grpc::Status(
+        ::grpc::StatusCode::OUT_OF_RANGE,
+        "Write spans across chunk boundaries (not supported yet)");
+  }
+
+  std::string chunk_handle;
+  std::string primary_ip;
+  std::vector<std::string> secondary_ips;
+  if (!GetChunkLocationFromMaster(file_name, chunk_index, chunk_handle,
+                                  primary_ip, secondary_ips)) {
+    return ::grpc::Status(::grpc::StatusCode::NOT_FOUND,
+                          "Failed to get chunk location from Master");
+  }
+
+  if (primary_ip.empty()) {
+    return ::grpc::Status(::grpc::StatusCode::UNAVAILABLE,
+                          "Master returned an empty primary IP");
+  }
+
+  std::vector<std::string> all_replicas{primary_ip};
+  all_replicas.insert(all_replicas.begin() + 1, secondary_ips.begin(),
+                      secondary_ips.end());
+
+  // try all locations and return as long as there is success
+  // can we send request concurrently?
+  for (const std::string ip : all_replicas) {
+    if (FetchDataFromChunkServer(primary_ip, chunk_handle, offset, length,
+                                 out_data) &&
+        !out_data.empty()) {
+      return ::grpc::Status::OK;
+    }
+  }
+
+  return ::grpc::Status(::grpc::StatusCode::NOT_FOUND, "Unable to read file");
+}

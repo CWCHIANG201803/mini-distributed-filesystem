@@ -44,9 +44,9 @@ CommandLineInterface::CommandLineInterface(Client& client, std::ostream& out)
 
   // read chunk
   cmd_map_["read"] = [this](std::stringstream& ss) {
-    std::string filename;
+    std::string file_name;
     int offset, length;
-    if (!(ss >> filename >> offset >> length)) {
+    if (!(ss >> file_name >> offset >> length)) {
       out_ << "Usage: read <filename> <offset> <length>\n";
       return;
     }
@@ -55,17 +55,17 @@ CommandLineInterface::CommandLineInterface(Client& client, std::ostream& out)
     std::string primary_ip;
     std::vector<std::string> secondary_ips;
     std::string out_data;
-    if (client_.GetChunkLocationFromMaster(filename, 0, chunk_handle,
-                                           primary_ip, secondary_ips) &&
-        !secondary_ips.empty()) {
-      if (client_.FetchDataFromChunkServer(primary_ip, chunk_handle, offset,
-                                           length, out_data)) {
-        out_ << "[DATA] " << out_data << "\n";
-      } else {
-        out_ << "[ERROR] Failed to read data from ChunkServer.\n";
-      }
+
+    ::grpc::Status status =
+        client_.ReadFile(file_name, offset, length, out_data);
+
+    if (status.ok()) {
+      out_ << "[SUCCESS] Read " << length << " bytes from " << file_name
+           << "\n";
     } else {
-      out_ << "[ERROR] Could not get location for " << filename << "\n";
+      // 透過 gRPC Status 拿到詳細的錯誤訊息，這比單純的 bool 好用多了
+      out_ << "[ERROR] Read failed: " << status.error_message()
+           << " (Code: " << status.error_code() << ")\n";
     }
   };
 }

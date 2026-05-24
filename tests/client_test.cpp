@@ -145,6 +145,57 @@ TEST_F(ClientTest, UnableCreateFile) {
   EXPECT_FALSE(result);
 }
 
+TEST_F(ClientTest, ReadFileSuccess) {
+  auto mock_master_comm = std::make_unique<MockClientMasterCommunicator>();
+  auto mock_cs_comm = std::make_unique<MockClientChunkServerCommunicator>();
+
+  EXPECT_CALL(*mock_master_comm, GetChunkLocation(_, _, _))
+      .Times(1)
+      .WillOnce([](::grpc::ClientContext* context,
+                   const mini_fs::GetChunkLocationRequest& request,
+                   ::mini_fs::GetChunkLocationReply* response) {
+        EXPECT_EQ(request.filename(), "/a/b/c.txt");
+
+        response->set_chunk_handle("chunk-1001");
+        response->set_primary_location("192.168.0.101:50051");
+        response->add_secondary_locations("192.168.0.102:50051");
+        response->add_secondary_locations("192.168.0.103:50051");
+
+        // Set success flag to true.
+        response->set_success(true);
+
+        return ::grpc::Status::OK;
+      });
+
+  // // 🌟 [Control Flow] 模擬發送寫入指令給 Primary
+  EXPECT_CALL(*mock_cs_comm, ReadChunk(_, _, _, _))
+      .Times(1)
+      .WillOnce([](const std::string& ip, ::grpc::ClientContext* context,
+                   const ::mini_fs::ReadChunkRequest& request,
+                   ::mini_fs::ReadChunkReply* response) {
+        // 驗證 Client 有沒有傳對參數
+        EXPECT_EQ(ip, "192.168.0.101:50051");
+        EXPECT_EQ(request.chunk_handle(), "chunk-1001");
+        EXPECT_EQ(request.offset(), 0);
+        EXPECT_EQ(request.length(), 100);
+
+        // 模擬 ChunkServer 成功從硬碟讀出資料並回傳
+        response->set_data("how are you doing");
+        response->set_success(true);
+        return ::grpc::Status::OK;
+      });
+
+  // [Act]
+  client_ = std::make_unique<mini_fs::Client>(std::move(mock_master_comm),
+                                              std::move(mock_cs_comm),
+                                              "192.168.1.100:50051", 0);
+
+  std::string out_data;
+  grpc::Status status = client_->ReadFile("/a/b/c.txt", 0, 100, out_data);
+  EXPECT_TRUE(status.ok());
+  EXPECT_EQ(out_data, "how are you doing");
+}
+
 TEST_F(ClientTest, GetChunkLocationSuccess_ReturnsHandleAndLocations) {
   // [Arrange] 預期 Client 會去呼叫 Master 詢問位置
   auto mock_master_comm = std::make_unique<MockClientMasterCommunicator>();

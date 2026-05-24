@@ -148,6 +148,8 @@ class Client {
 
   ::grpc::Status WriteFile(const std::string& file_name,
                            const std::string& data, size_t offset);
+  ::grpc::Status ReadFile(const std::string& file_name, int offset, int length,
+                          std::string& out_data);
 
  private:
   std::unique_ptr<ClientMasterCommunicator> master_comm_;
