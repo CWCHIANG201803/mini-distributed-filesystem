@@ -65,8 +65,9 @@ service ChunkServerService {
 
 message WriteChunkRequest {
     string chunk_handle = 1;
-    int32 offset = 2;   // Starting position for write (can use int32 or int64)
-    bytes data = 3;   // Actual binary or text data
+    string data_id = 2;
+    int32 offset = 3;
+    repeated string secondary_ips = 4;
 }
 
 message WriteChunkReply {
