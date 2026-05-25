@@ -68,6 +68,7 @@ add_executable(mini_fs_test
                 tests/client_test.cpp
                 tests/command_line_interface_test.cpp
                 tests/staging_buffer_test.cpp
+                tests/wal_manager_test.cpp
                 src/master.cpp
                 src/chunkserver.cpp
                 src/namespace_manager.cpp
@@ -75,6 +76,7 @@ add_executable(mini_fs_test
                 src/client.cpp
                 src/command_line_interface.cpp
                 src/staging_buffer.cpp
+                src/wal_manager.cpp
                 ${PROTO_SRCS} ${GRPC_SRCS}
 
     )
