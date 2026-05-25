@@ -11,22 +11,22 @@ find_package(Protobuf CONFIG REQUIRED)
 find_package(Boost REQUIRED COMPONENTS uuid)
 
 # 2. 定義 proto 檔案路徑與生成的 C++ 檔案路徑
-set(PROTO_FILE "${CMAKE_CURRENT_SOURCE_DIR}/mini_fs.proto")
-set(PROTO_SRC "${CMAKE_CURRENT_BINARY_DIR}/mini_fs.pb.cc")
-set(PROTO_HDR "${CMAKE_CURRENT_BINARY_DIR}/mini_fs.pb.h")
-set(GRPC_SRC "${CMAKE_CURRENT_BINARY_DIR}/mini_fs.grpc.pb.cc")
-set(GRPC_HDR "${CMAKE_CURRENT_BINARY_DIR}/mini_fs.grpc.pb.h")
+set(PROTO_FILES "${CMAKE_CURRENT_SOURCE_DIR}/mini_fs.proto" "${CMAKE_CURRENT_SOURCE_DIR}/wal_record.proto")
+set(PROTO_SRCS "${CMAKE_CURRENT_BINARY_DIR}/mini_fs.pb.cc" "${CMAKE_CURRENT_BINARY_DIR}/wal_record.pb.cc")
+set(PROTO_HDRS "${CMAKE_CURRENT_BINARY_DIR}/mini_fs.pb.h" "${CMAKE_CURRENT_BINARY_DIR}/wal_record.pb.h")
+set(GRPC_SRCS "${CMAKE_CURRENT_BINARY_DIR}/mini_fs.grpc.pb.cc")
+set(GRPC_HDRS "${CMAKE_CURRENT_BINARY_DIR}/mini_fs.grpc.pb.h")
 
 # 3. 告訴 CMake 如何把 .proto 編譯成 .cc 和 .h (這段是 gRPC 官方標準寫法)
 add_custom_command(
-    OUTPUT "${PROTO_SRC}" "${PROTO_HDR}" "${GRPC_SRC}" "${GRPC_HDR}"
+    OUTPUT ${PROTO_SRCS} ${PROTO_HDRS} ${GRPC_SRCS} ${GRPC_HDRS}
     COMMAND protobuf::protoc
     ARGS --grpc_out="${CMAKE_CURRENT_BINARY_DIR}"
          --cpp_out="${CMAKE_CURRENT_BINARY_DIR}"
          -I "${CMAKE_CURRENT_SOURCE_DIR}"
          --plugin=protoc-gen-grpc="$<TARGET_FILE:gRPC::grpc_cpp_plugin>"
-         "${PROTO_FILE}"
-    DEPENDS "${PROTO_FILE}"
+         ${PROTO_FILES}
+    DEPENDS ${PROTO_FILES}
 )
 
 add_library(utils_lib src/utils/utils.cpp)
@@ -34,18 +34,18 @@ target_include_directories(utils_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(utils_lib PUBLIC Boost::uuid)
 
 # generate executable
-add_executable(chunkserver src/chunkserver.cpp src/chunkserver_main.cpp src/local_file_system.cpp src/staging_buffer.cpp ${PROTO_SRC} ${GRPC_SRC})
+add_executable(chunkserver src/chunkserver.cpp src/chunkserver_main.cpp src/local_file_system.cpp src/staging_buffer.cpp ${PROTO_SRCS} ${GRPC_SRCS})
 # link required libraries
 target_link_libraries(chunkserver PRIVATE gRPC::grpc++ protobuf::libprotobuf)
 # add build to search path so that #include "mini_fs.grpc.pb.h" can work
 target_include_directories(chunkserver PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/src")
 
-add_executable(master src/master.cpp src/master_main.cpp ${PROTO_SRC} ${GRPC_SRC}
+add_executable(master src/master.cpp src/master_main.cpp ${PROTO_SRCS} ${GRPC_SRCS}
     src/namespace_manager.cpp)
 target_link_libraries(master PRIVATE gRPC::grpc++ protobuf::libprotobuf)
 target_include_directories(master PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/src")
 
-add_executable(client src/client.cpp src/client_main.cpp src/command_line_interface.cpp ${PROTO_SRC} ${GRPC_SRC})
+add_executable(client src/client.cpp src/client_main.cpp src/command_line_interface.cpp ${PROTO_SRCS} ${GRPC_SRCS})
 target_link_libraries(client PRIVATE gRPC::grpc++ protobuf::libprotobuf utils_lib)
 target_include_directories(client PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/src")
 
@@ -75,7 +75,7 @@ add_executable(mini_fs_test
                 src/client.cpp
                 src/command_line_interface.cpp
                 src/staging_buffer.cpp
-                ${PROTO_SRC} ${GRPC_SRC}
+                ${PROTO_SRCS} ${GRPC_SRCS}
 
     )
 
