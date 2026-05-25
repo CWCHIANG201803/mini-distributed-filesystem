@@ -1,7 +1,9 @@
 #include "master.h"
 
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include "iwal_manager.h"
 #include "utils/logger.h"
 
 /*
@@ -53,10 +55,18 @@ helper classes across different translation units (test files).
 */
 
 namespace mini_fs {
+
+class MockWALManager : public IWALManager {
+ public:
+  MOCK_METHOD(bool, AppendLog, (const mini_fs::WALRecord& record), (override));
+  MOCK_METHOD(std::vector<mini_fs::WALRecord>, ReplayLogs, (), (override));
+};
+
 class MasterServiceTest : public ::testing::Test {
  protected:
   // Variables here will be freshly instantiated before each TEST_F runs,
   // ensuring complete isolation between test cases.
+  ::testing::NiceMock<MockWALManager>* mock_wal_;
   Master master_;
   grpc::ServerContext context_;
   mini_fs::CreateFileRequest request_;
@@ -65,15 +75,36 @@ class MasterServiceTest : public ::testing::Test {
   // Use constructor to change state
   // Why? Under the context of testing, confirming existance of chunkserver
   // distracts the purpose of testing.
-  MasterServiceTest() : master_(false) {}
+  MasterServiceTest()
+      : mock_wal_(new ::testing::NiceMock<MockWALManager>()),
+        master_(std::unique_ptr<MockWALManager>(mock_wal_), false) {}
+
+  // why do we need this?
+  static void SetUpTestSuite() {
+    Logger::enable_info = false;
+    Logger::enable_error = false;
+  }
+
+  static void TearDownTestSuite() {
+    Logger::enable_info = true;
+    Logger::enable_error = true;
+  }
 
   // SetUp() runs automatically before each TEST_F
   void SetUp() override {
-    // disable log display
-    Logger::enable_info = false;
-    Logger::enable_error = false;
     // Set default request parameters
     request_.set_filename("/client/data.txt");
+
+    // 🌟 3. 消除警告並修復 Bug：設定 Mock 的預設行為
+    using ::testing::_;
+    using ::testing::Return;
+
+    // 預設 ReplayLogs 回傳空的 vector (消除第一個 Warning)
+    ON_CALL(*mock_wal_, ReplayLogs())
+        .WillByDefault(Return(std::vector<mini_fs::WALRecord>{}));
+
+    // 預設 AppendLog 永遠成功！(修復 CreateFile 失敗的元凶)
+    ON_CALL(*mock_wal_, AppendLog(_)).WillByDefault(Return(true));
   }
 
   void SetupDeadServersForChunk(const std::string& file_name,
