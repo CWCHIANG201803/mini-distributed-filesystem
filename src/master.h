@@ -11,6 +11,7 @@
 
 #include "mini_fs.grpc.pb.h"
 #include "namespace_manager.h"
+#include "wal_manager.h"
 
 namespace mini_fs {
 
@@ -75,7 +76,10 @@ struct ChunkServerInfo {
 class Master : public mini_fs::MasterService::Service {
   friend class MasterServiceTest;  // why do we need this?
  public:
-  Master(bool run_background_threads = true);
+  Master(std::unique_ptr<IWALManager> wal_manager,
+         bool run_background_threads = true);
+  Master(const std::string& wal_path = "/tmp/gfs_master.log",
+         bool run_background_threads = true);
   ~Master();
   ::grpc::Status SendHeartbeat(::grpc::ServerContext* context,
                                const ::mini_fs::HeartbeatRequest* request,
@@ -111,6 +115,8 @@ class Master : public mini_fs::MasterService::Service {
   // chunkserver.
   bool run_background_threads_;
   std::unordered_map<std::string, LeaseInfo> chunk_leases_;
+
+  std::unique_ptr<IWALManager> wal_manager_;
 };
 
 }  // namespace mini_fs
