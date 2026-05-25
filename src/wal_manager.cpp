@@ -7,6 +7,73 @@
 #include "utils/constants.h"
 #include "utils/logger.h"
 
+/*
+================================================================================
+DEVELOPER NOTE: WRITE-AHEAD LOG (WAL) BINARY SERIALIZATION DESIGN
+================================================================================
+
+1. DESIGN RATIONALE: WHY BINARY BLOCK I/O INSTEAD OF TEXT-BASED (JSON/CSV)?
+--------------------------------------------------------------------------------
+This module implements a structured binary append-only log for the Write-Ahead
+Logging (WAL) mechanism. Text-based formats (e.g., JSON) were explicitly
+rejected due to the following engineering trade-offs:
+
+- Zero CPU Overhead (No Formatting Tax):
+  By utilizing `reinterpret_cast<const char*>`, we bypass the costly string
+  tokenization, memory allocation, and formatting operations required by text
+  parsers. Metadata points (such as LSN and payload length) are flushed directly
+  from RAM to disk as raw byte streams with zero type conversion开销.
+
+- Storage Efficiency (Fixed-Size Optimization):
+  Primitive types are stored in their native machine representations (e.g.,
+  always exactly 8 bytes for a uint64_t LSN). Text format spaces scale with the
+  magnitude of numbers (e.g., "18446744073709551615" takes 20 bytes in ASCII),
+  whereas binary blocks guarantee predictable, minimal disk footprints.
+
+- Low Recovery RTO (Fast Crash Replay):
+  The file layout follows a strict [Header + Payload + Checksum] contract:
+  [ MAGIC (4B) | LENGTH (4B) | LSN (8B) | PROTOBUF DATA (动Length) | CHECKSUM
+(4B) ] During system recovery (Replay Log), the Master node can read fixed-size
+offsets to immediately determine memory allocation boundaries without parsing
+variable- length delimiters, accelerating the crash recovery sequence
+significantly.
+
+
+2. FUTURE MAINTENANCE & DEBUGGING PLAYBOOK
+--------------------------------------------------------------------------------
+Because raw binary files appear as unreadable data ("garbage characters") in
+standard text editors (like vim, nano, or cat), maintainers must use the
+following low-level diagnostic protocols for inspection and debugging:
+
+Method A: Hex Dump Inspection (CLI Quick Check)
+  Use the standard Linux `hexdump` utility with canonical hex+ASCII display (-C)
+  to verify file integrity, magic numbers, and boundary offsets.
+
+  Command:
+    $ hexdump -C master_wal.log | head -n 20
+
+  What to Look For:
+    - Ensure the first few bytes perfectly match the hex representation of
+WAL_MAGIC.
+    - Check the far-right ASCII panel to spot plain-text fragments (e.g., file
+paths or string fields inside the Protobuf payload) to orient your file offset
+analysis.
+
+Method B: Visual Hex Editing (VS Code Integration)
+  For active development, install the "Hex Editor" extension in VS Code. Open up
+  the `.log` file and trigger "Toggle Hex Editor". This provides a clean
+interface to trace fields block-by-block and manually validate length or
+checksum alignments.
+
+Method C: Dedicated Inspection Tooling (The Production Approach)
+  As the log scales, manual hex tracking becomes error-prone. A standalone tool,
+  `wal_dump`, should be maintained within the project's utility binaries.
+  The utility should stream-read the log using the WAL manager's reverse parsing
+  logic, validate the CRC32 checksums, and dump the state machine transitions
+into human-readable JSON via stdout for deep log auditing.
+================================================================================
+*/
+
 namespace fs = std::filesystem;
 using namespace mini_fs;
 
