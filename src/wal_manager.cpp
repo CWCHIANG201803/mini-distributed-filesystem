@@ -25,10 +25,10 @@ WALManager::WALManager(const std::string& log_file_path)
 }
 
 // 將一筆操作紀錄 Append 到硬碟，並確保 Flush 落盤
-bool WALManager::AppendLog(const WriteAheadLogRecord& record) {
+bool WALManager::AppendLog(const WALRecord& record) {
   // check the input is valid first!
   if (record.sequence_number() < 0 ||
-      record.action() != WriteAheadLogRecord::ACTION_CREATE_FILE ||
+      record.action() != WALRecord::ACTION_CREATE_FILE ||
       record.file_name().empty()) {
     LOG_ERROR("[WALManager] The input is not valid! ");
     return false;
@@ -53,12 +53,12 @@ bool WALManager::AppendLog(const WriteAheadLogRecord& record) {
 }
 
 // 系統重啟時呼叫，從頭讀取並解析出所有的 Log
-std::vector<WriteAheadLogRecord> WALManager::ReplayLogs() {
+std::vector<WALRecord> WALManager::ReplayLogs() {
   // locally declare a std::ifstream for the recovering task.
   std::ifstream file(log_file_path_,
                      std::ios::in | std::ios::out | std::ios::binary);
 
-  std::vector<WriteAheadLogRecord> result;
+  std::vector<WALRecord> result;
   if (!file.is_open()) {
     LOG_ERROR(
         "[WALManager] Unable to open file for writing: " << log_file_path_);
@@ -97,7 +97,7 @@ std::vector<WriteAheadLogRecord> WALManager::ReplayLogs() {
       break;
     }
 
-    WriteAheadLogRecord record;
+    WALRecord record;
     record.ParseFromString(buffer);
     result.push_back(record);
   }

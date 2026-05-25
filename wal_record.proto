@@ -3,7 +3,7 @@ syntax = "proto3";
 package mini_fs;
 
 
-message WriteAheadLogRecord {
+message WALRecord {
     enum Action {
         ACTION_UNKNOWN = 0;
         ACTION_CREATE_FILE = 1;

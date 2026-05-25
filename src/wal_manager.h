@@ -16,10 +16,10 @@ class WALManager {
   ~WALManager() = default;
 
   // 將一筆操作紀錄 Append 到硬碟，並確保 Flush 落盤
-  bool AppendLog(const WriteAheadLogRecord& record);
+  bool AppendLog(const WALRecord& record);
 
   // 系統重啟時呼叫，從頭讀取並解析出所有的 Log
-  std::vector<WriteAheadLogRecord> ReplayLogs();
+  std::vector<WALRecord> ReplayLogs();
 
  private:
   std::string log_file_path_;

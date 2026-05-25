@@ -33,9 +33,9 @@ TEST_F(WALManagerTest, AppendAndReplayMultipleLogs) {
     mini_fs::WALManager wal(test_log_path_);
 
     for (int i = 1; i <= 3; ++i) {
-      mini_fs::WriteAheadLogRecord record;
+      mini_fs::WALRecord record;
       record.set_sequence_number(i);
-      record.set_action(mini_fs::WriteAheadLogRecord::ACTION_CREATE_FILE);
+      record.set_action(mini_fs::WALRecord::ACTION_CREATE_FILE);
       record.set_file_name("/test_file_" + std::to_string(i) + ".txt");
       record.set_chunk_handle("chunk-" + std::to_string(1000 + i));
 
@@ -49,8 +49,7 @@ TEST_F(WALManagerTest, AppendAndReplayMultipleLogs) {
   {
     // [Act 2] 模擬 Master 重啟，讀取 Log
     mini_fs::WALManager wal_reboot(test_log_path_);
-    std::vector<mini_fs::WriteAheadLogRecord> recovered_logs =
-        wal_reboot.ReplayLogs();
+    std::vector<mini_fs::WALRecord> recovered_logs = wal_reboot.ReplayLogs();
 
     // [Assert] 驗證是否完美讀回 3 筆資料
     ASSERT_EQ(recovered_logs.size(), 3);
