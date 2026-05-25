@@ -5,6 +5,8 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+find_package(Crc32c CONFIG REQUIRED)
+
 # 1. 尋找 gRPC 與 Protobuf 套件
 find_package(gRPC CONFIG REQUIRED)
 find_package(Protobuf CONFIG REQUIRED)
@@ -33,16 +35,31 @@ add_library(utils_lib src/utils/utils.cpp)
 target_include_directories(utils_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(utils_lib PUBLIC Boost::uuid)
 
+add_library(wal_lib src/wal_manager.cpp ${PROTO_HDRS})
+
+# 秘訣 2: 告訴編譯器要去 build/ 目錄 (BINARY_DIR) 裡面尋找產生的 wal_record.pb.h
+target_include_directories(wal_lib PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    "${CMAKE_CURRENT_BINARY_DIR}"  # <--- 就是少了這一行！
+)
+
+# 連結外部套件
+target_link_libraries(wal_lib
+    PRIVATE
+        Crc32c::crc32c
+        protobuf::libprotobuf
+)
+
 # generate executable
 add_executable(chunkserver src/chunkserver.cpp src/chunkserver_main.cpp src/local_file_system.cpp src/staging_buffer.cpp ${PROTO_SRCS} ${GRPC_SRCS})
 # link required libraries
-target_link_libraries(chunkserver PRIVATE gRPC::grpc++ protobuf::libprotobuf)
+target_link_libraries(chunkserver PRIVATE gRPC::grpc++ protobuf::libprotobuf )
 # add build to search path so that #include "mini_fs.grpc.pb.h" can work
 target_include_directories(chunkserver PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/src")
 
 add_executable(master src/master.cpp src/master_main.cpp ${PROTO_SRCS} ${GRPC_SRCS}
     src/namespace_manager.cpp)
-target_link_libraries(master PRIVATE gRPC::grpc++ protobuf::libprotobuf)
+target_link_libraries(master PRIVATE gRPC::grpc++ protobuf::libprotobuf wal_lib)
 target_include_directories(master PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/src")
 
 add_executable(client src/client.cpp src/client_main.cpp src/command_line_interface.cpp ${PROTO_SRCS} ${GRPC_SRCS})
@@ -89,6 +106,7 @@ target_link_libraries(mini_fs_test PRIVATE
     protobuf::libprotobuf
     GTest::gmock
     utils_lib
+    Crc32c::crc32c
 )
 target_include_directories(mini_fs_test PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
 
