@@ -227,7 +227,13 @@ void Master::SweeperLoop() {
     if (!chunk_leases_.count(chunk_handle) ||
         std::chrono::steady_clock::now() >
             chunk_leases_[chunk_handle].expiration_time) {
-      std::vector<std::string> alive_servers = GetAliveServers(chunk_handle);
+      std::vector<std::string> alive_servers;
+      for (const std::string& location :
+           chunk_handler_replica_map_[chunk_handle]) {
+        if (chunk_server_info_[location].state == ServerState::ALIVE) {
+          alive_servers.push_back(location);
+        }
+      }
 
       if (alive_servers.empty()) {
         return ::grpc::Status(::grpc::StatusCode::UNAVAILABLE,

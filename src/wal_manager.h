@@ -12,7 +12,7 @@ namespace mini_fs {
 
 class WALManager : public IWALManager {
  public:
-  // 建構子傳入 log 檔案的存放路徑 (例如: "/tmp/gfs_master/master_wal.log")
+  // 建構子傳入 log 檔案的存放路徑 (例如: "/tmp/mini_fs_master/master_wal.log")
   explicit WALManager(const std::string& log_file_path);
   ~WALManager() = default;
 

@@ -64,21 +64,21 @@ class ClientChunkServerCommunicator {
 
 class GrpcClientChunkServerCommunicator : public ClientChunkServerCommunicator {
  public:
-  explicit GrpcClientChunkServerCommunicator(
-      std::shared_ptr<grpc::Channel> channel)
-      : stub_(mini_fs::ChunkServerService::NewStub(channel)) {}
-  grpc::Status ReadChunk(const std::string& chunkserver_ip,
-                         grpc::ClientContext* context,
+  grpc::Status ReadChunk(const std::string& ip, grpc::ClientContext* context,
                          const mini_fs::ReadChunkRequest& request,
                          mini_fs::ReadChunkReply* reply) override {
-    return stub_->ReadChunk(context, request, reply);
+    // 收到 IP 後，當場建立 Channel 和 Stub
+    auto channel = grpc::CreateChannel(ip, grpc::InsecureChannelCredentials());
+    auto stub = mini_fs::ChunkServerService::NewStub(channel);
+    return stub->ReadChunk(context, request, reply);
   }
 
-  grpc::Status WriteChunk(const std::string& chunkserver_ip,
-                          grpc::ClientContext* context,
+  grpc::Status WriteChunk(const std::string& ip, grpc::ClientContext* context,
                           const mini_fs::WriteChunkRequest& request,
                           mini_fs::WriteChunkReply* reply) override {
-    return stub_->WriteChunk(context, request, reply);
+    auto channel = grpc::CreateChannel(ip, grpc::InsecureChannelCredentials());
+    auto stub = mini_fs::ChunkServerService::NewStub(channel);
+    return stub->WriteChunk(context, request, reply);
   }
 
   grpc::Status PushData(const std::string& ip, grpc::ClientContext* context,
@@ -88,9 +88,6 @@ class GrpcClientChunkServerCommunicator : public ClientChunkServerCommunicator {
     auto stub = mini_fs::ChunkServerService::NewStub(channel);
     return stub->PushData(context, request, reply);
   }
-
- private:
-  std::unique_ptr<mini_fs::ChunkServerService::Stub> stub_;
 };
 
 class Client {

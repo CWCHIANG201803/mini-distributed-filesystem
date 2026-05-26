@@ -78,7 +78,7 @@ class Master : public mini_fs::MasterService::Service {
  public:
   Master(std::unique_ptr<IWALManager> wal_manager,
          bool run_background_threads = true);
-  Master(const std::string& wal_path = "/tmp/gfs_master.log",
+  Master(const std::string& wal_path = "/tmp/mini_fs_master.log",
          bool run_background_threads = true);
   ~Master();
   ::grpc::Status SendHeartbeat(::grpc::ServerContext* context,

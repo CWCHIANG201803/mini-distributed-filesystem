@@ -48,11 +48,11 @@ bool Client::CreateFile(const std::string& file_name) {
     // 3. Communication succeeded, and Master successfully allocated machines
     else {
       LOG_INFO("[Client] The file has been created successfully");
-      LOG_INFO("The chunk handle is " << rep.chunk_handle());
-      LOG_INFO("The replica IP list:");
+      LOG_INFO("[Client] The chunk handle is " << rep.chunk_handle());
+      LOG_INFO("[Client] The replica IP list:");
       std::vector<std::string> replica_locations;
       for (int idx = 0; idx < rep.replica_locations_size(); ++idx) {
-        LOG_INFO("idx = " << idx << " " << rep.replica_locations(idx));
+        LOG_INFO("[Client] idx = " << idx << " " << rep.replica_locations(idx));
         replica_locations.push_back(rep.replica_locations(idx));
       }
       chunk_handle_replica_map_[file_name] =
@@ -71,6 +71,10 @@ bool Client::GetChunkLocationFromMaster(
     std::string& out_chunk_handle, std::string& primary_ip,
     std::vector<std::string>& secondary_ips) {
   // we will send a request to the master service `GetChunkLocation`
+
+  secondary_ips.clear();
+  primary_ip.clear();
+  out_chunk_handle.clear();
 
   // package input data to request
   // need to check if input data is valid
@@ -101,7 +105,7 @@ bool Client::GetChunkLocationFromMaster(
   LOG_INFO("[Client] Secondary : ");
   for (int idx = 0; idx < rep.secondary_locations_size(); idx++) {
     secondary_ips.push_back(rep.secondary_locations(idx));
-    LOG_INFO(secondary_ips[idx]);
+    LOG_INFO("[Client] " << secondary_ips[idx]);
   }
 
   return true;

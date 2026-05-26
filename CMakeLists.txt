@@ -78,14 +78,16 @@ find_package(GTest CONFIG REQUIRED)
 
 # 3. 建立測試用的執行檔 (假設我們等下把測試代碼放在 tests 資料夾裡)
 add_executable(mini_fs_test
-                tests/master_test.cpp
-                tests/chunkserver_test.cpp
-                tests/namespace_manager_test.cpp
-                tests/local_file_system_integration_test.cpp
-                tests/client_test.cpp
-                tests/command_line_interface_test.cpp
-                tests/staging_buffer_test.cpp
-                tests/wal_manager_test.cpp
+                tests/unit/master_test.cpp
+                tests/unit/chunkserver_test.cpp
+                tests/unit/namespace_manager_test.cpp
+                tests/integration/local_file_system_integration_test.cpp
+                tests/integration/master_integration_test.cpp
+                tests/unit/client_test.cpp
+                tests/unit/command_line_interface_test.cpp
+                tests/unit/staging_buffer_test.cpp
+                tests/unit/wal_manager_test.cpp
+                tests/system/mini_fs_end_to_end_test.cpp
                 src/master.cpp
                 src/chunkserver.cpp
                 src/namespace_manager.cpp
