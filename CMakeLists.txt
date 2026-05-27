@@ -77,17 +77,14 @@ enable_testing()
 find_package(GTest CONFIG REQUIRED)
 
 # 3. 建立測試用的執行檔 (假設我們等下把測試代碼放在 tests 資料夾裡)
-add_executable(mini_fs_test
+add_executable(mini_fs_unit_tests
                 tests/unit/master_test.cpp
                 tests/unit/chunkserver_test.cpp
                 tests/unit/namespace_manager_test.cpp
-                tests/integration/local_file_system_integration_test.cpp
-                tests/integration/master_integration_test.cpp
                 tests/unit/client_test.cpp
                 tests/unit/command_line_interface_test.cpp
                 tests/unit/staging_buffer_test.cpp
                 tests/unit/wal_manager_test.cpp
-                tests/system/mini_fs_end_to_end_test.cpp
                 src/master.cpp
                 src/chunkserver.cpp
                 src/namespace_manager.cpp
@@ -101,16 +98,67 @@ add_executable(mini_fs_test
     )
 
 # 4. 連結 gtest 函式庫，以及原本的 gRPC 依賴
-target_link_libraries(mini_fs_test PRIVATE
+target_link_libraries(mini_fs_unit_tests PRIVATE
     GTest::gtest
     GTest::gtest_main
     gRPC::grpc++
-    protobuf::libprotobuf
     GTest::gmock
     utils_lib
-    Crc32c::crc32c
+    wal_lib
 )
-target_include_directories(mini_fs_test PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
+target_include_directories(mini_fs_unit_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
 
 # 5. 註冊測試給 CTest (CMake 內建的測試跑者)
-add_test(NAME mini_fs_test COMMAND mini_fs_test)
+add_test(NAME mini_fs_unit_tests COMMAND mini_fs_unit_tests)
+
+
+add_executable(mini_fs_integration_tests
+                tests/integration/local_file_system_integration_test.cpp
+                tests/integration/master_integration_test.cpp
+                src/master.cpp
+                src/chunkserver.cpp
+                src/namespace_manager.cpp
+                src/local_file_system.cpp
+                src/client.cpp
+                src/command_line_interface.cpp
+                src/staging_buffer.cpp
+                src/wal_manager.cpp
+                ${PROTO_SRCS} ${GRPC_SRCS}
+    )
+
+target_link_libraries(mini_fs_integration_tests
+    PRIVATE
+    GTest::gtest_main
+    GTest::gmock
+    gRPC::grpc++
+    utils_lib
+    wal_lib
+)
+
+target_include_directories(mini_fs_integration_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}" ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_test(NAME mini_fs_integration_tests COMMAND mini_fs_integration_tests)
+
+
+add_executable(mini_fs_system_tests 
+    tests/system/mini_fs_end_to_end_test.cpp
+    src/master.cpp
+    src/namespace_manager.cpp
+    src/chunkserver.cpp
+    src/client.cpp
+    src/local_file_system.cpp
+    src/staging_buffer.cpp
+    ${PROTO_SRCS}
+    ${GRPC_SRCS}
+)
+
+target_link_libraries(mini_fs_system_tests
+    PRIVATE
+    GTest::gtest_main
+    GTest::gmock
+    gRPC::grpc++
+    utils_lib
+    wal_lib
+)
+
+target_include_directories(mini_fs_system_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}" ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_test(NAME mini_fs_system_tests COMMAND mini_fs_system_tests)
