@@ -12,22 +12,6 @@ using ::testing::Return;
 #include "mocks/mock_client_communicators.h"
 
 namespace mini_fs {
-// Mock class name should be unique, othersie, it will lead to unexpected
-// behavior.
-class MockClientMasterService : public mini_fs::MasterService::Service {
- public:
-  MOCK_METHOD(::grpc::Status, CreateFile,
-              (::grpc::ServerContext * context,
-               const ::mini_fs::CreateFileRequest* request,
-               ::mini_fs::CreateFileReply* response),
-              (override));
-  MOCK_METHOD(::grpc::Status, GetChunkLocation,
-              (::grpc::ServerContext * context,
-               const ::mini_fs::GetChunkLocationRequest* request,
-               ::mini_fs::GetChunkLocationReply* response),
-              (override));
-};
-
 class ClientTest : public ::testing::Test {
  protected:
   std::unique_ptr<Client> client_;
@@ -320,38 +304,16 @@ TEST_F(ClientTest, WriteFileSuccess) {
   EXPECT_TRUE(status.ok());
 }
 
-// Fake ChunkServer Service
-class MockClientChunkServerService
-    : public mini_fs::ChunkServerService::Service {
- public:
-  MOCK_METHOD(::grpc::Status, ReadChunk,
-              (::grpc::ServerContext * context,
-               const ::mini_fs::ReadChunkRequest* request,
-               ::mini_fs::ReadChunkReply* response),
-              (override));
-};
 
 class ClientToChunkServerTest : public ::testing::Test {
  protected:
-  MockClientChunkServerService mock_chunkserver_;
-  std::unique_ptr<grpc::Server> server_;
-  std::string cs_address_;  // 動態分配到的假 ChunkServer IP
 
   void SetUp() override {
-    grpc::ServerBuilder builder;
-    int bound_port = 0;
-
-    // 啟動假的 ChunkServer 並綁定隨機 Port
-    builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(),
-                             &bound_port);
-    builder.RegisterService(&mock_chunkserver_);
-    server_ = builder.BuildAndStart();
-
-    cs_address_ = "127.0.0.1:" + std::to_string(bound_port);
-    LOG_INFO("[Test Debug] Fake ChunkServer has launched at " << cs_address_);
   }
 
-  void TearDown() override { server_->Shutdown(); }
+  void TearDown() override {
+    
+  }
 };
 
 // 測試：成功從 ChunkServer 讀取資料

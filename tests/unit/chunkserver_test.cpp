@@ -9,6 +9,7 @@
 
 #include "chunkserver.h"
 #include "file_system.h"
+#include "utils/constants.h"
 #include "utils/logger.h"
 
 using ::testing::_;  // wildcard
@@ -43,8 +44,7 @@ TEST_F(ChunkServerTest, SendHeartbeatSuccessfully) {
   // Expect (EXPECT_CALL) mock_master_ to be called SendHeartbeat once
   // (Times(1))
 
-
-  EXPECT_CALL(*mock_master_comm_, 
+  EXPECT_CALL(*mock_master_comm_,
               SendHeartbeat(testing::_, testing::_, testing::_))
       .Times(1)
       .WillOnce([](::grpc::ClientContext* context,
