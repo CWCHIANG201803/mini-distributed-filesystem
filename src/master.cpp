@@ -216,8 +216,8 @@ void Master::SweeperLoop() {
     }
 
     if (request->chunk_index() >= node->chunk_handles.size()) {
-      return ::grpc::Status(::grpc::StatusCode::NOT_FOUND,
-                            "The chunk index is not found");
+      return ::grpc::Status(::grpc::StatusCode::OUT_OF_RANGE,
+                            "The chunk index is out of range");
     }
     std::string chunk_handle = node->chunk_handles[request->chunk_index()];
     response->set_chunk_handle(chunk_handle);

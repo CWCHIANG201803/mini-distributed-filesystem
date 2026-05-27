@@ -274,6 +274,44 @@ TEST_F(MasterServiceTest, GetChunkLocationFileNotFound) {
   EXPECT_EQ(status.error_code(), grpc::StatusCode::NOT_FOUND);
 }
 
+TEST_F(MasterServiceTest, GetChunkLocationChunkIndexNotFound) {
+  RegisterFakeChunkServers(3);
+  // server should be enough!
+  // 1. 為了讓 Master 能查到資料，你必須先在它的肚子裡塞點東西。
+  // 最簡單的做法：直接呼叫 CreateFile 建立一個測試檔案。
+  mini_fs::CreateFileRequest create_req;
+  create_req.set_filename("/test_read.txt");
+  create_req.set_chunkindex(0);
+  mini_fs::CreateFileReply create_reply;
+  grpc::ServerContext create_context;
+  auto create_status =
+      master_.CreateFile(&create_context, &create_req, &create_reply);
+
+  ASSERT_TRUE(create_status.ok());
+  ASSERT_TRUE(create_reply.success())
+      << "Unable to create file, it may be due to the number of chunk server "
+         "is less than 3";
+
+  // 記住建立時產生的 chunk_handle
+  std::string expected_handle = create_reply.chunk_handle();
+
+  // [Act]
+  // 2. 現在來測試我們的目標：GetChunkLocation
+  mini_fs::GetChunkLocationRequest req;
+  req.set_filename("/test_read.txt");
+  req.set_chunk_index(2);
+  mini_fs::GetChunkLocationReply reply;
+  grpc::ServerContext context;
+
+  auto status = master_.GetChunkLocation(&context, &req, &reply);
+
+  // [Assert]
+  // Master should return out of range since the current chunk index is 0
+  EXPECT_FALSE(status.ok());
+  // User will know the error is due to incorrect chunk index
+  EXPECT_EQ(status.error_code(), grpc::StatusCode::OUT_OF_RANGE);
+}
+
 TEST_F(MasterServiceTest, GetChunkLocation_GrantsNewLeaseSuccessfully) {
   // [Arrange]
   // 1. Register 3 alive ChunkServers via Heartbeat
