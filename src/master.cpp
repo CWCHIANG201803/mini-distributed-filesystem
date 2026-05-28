@@ -216,8 +216,8 @@ void Master::SweeperLoop() {
     }
 
     if (request->chunk_index() >= node->chunk_handles.size()) {
-      return ::grpc::Status(::grpc::StatusCode::NOT_FOUND,
-                            "The chunk index is not found");
+      return ::grpc::Status(::grpc::StatusCode::OUT_OF_RANGE,
+                            "The chunk index is out of range");
     }
     std::string chunk_handle = node->chunk_handles[request->chunk_index()];
     response->set_chunk_handle(chunk_handle);
@@ -227,7 +227,13 @@ void Master::SweeperLoop() {
     if (!chunk_leases_.count(chunk_handle) ||
         std::chrono::steady_clock::now() >
             chunk_leases_[chunk_handle].expiration_time) {
-      std::vector<std::string> alive_servers = GetAliveServers(chunk_handle);
+      std::vector<std::string> alive_servers;
+      for (const std::string& location :
+           chunk_handler_replica_map_[chunk_handle]) {
+        if (chunk_server_info_[location].state == ServerState::ALIVE) {
+          alive_servers.push_back(location);
+        }
+      }
 
       if (alive_servers.empty()) {
         return ::grpc::Status(::grpc::StatusCode::UNAVAILABLE,

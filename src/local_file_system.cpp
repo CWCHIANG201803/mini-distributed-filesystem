@@ -114,40 +114,37 @@ bool LocalFileSystem::ReadChunkData(const std::string& chunk_handle, int offset,
   }
 
   std::ifstream file(path, std::ios::in | std::ios::binary);
-
   if (!file.is_open()) {
     LOG_ERROR("Unable to open file " << path << "for reading:");
-  }
-  // prepare a container loading the result.
-  out_data.resize(length);
-  file.seekg(offset, std::ios::beg);
-
-  // 🛡️ 防禦 1：如果 seekg 就失敗了 (例如 offset 超出檔案極限)
-  if (file.fail()) {
-    LOG_ERROR("Seek to offset " << offset << " failed in " << path);
     return false;
   }
 
+  file.seekg(offset, std::ios::beg);
+  if (file.bad()) {
+    LOG_ERROR("Fatal stream error during seekg in " << path);
+    return false;
+  }
+  // prepare a container loading the result.
+  out_data.resize(length);
+
   file.read(&out_data[0], length);
 
-  // 🛡️ 防禦 2：如果甚麼都沒讀到 (例如剛好在 EOF)
-  if (file.gcount() == 0 && length > 0) {
-    LOG_ERROR("Read 0 bytes. Offset " << offset << " might be beyond EOF.");
+  std::streamsize bytes_read = file.gcount();
+  out_data.resize(bytes_read);  // 自動裁剪，完美抹除後半段的髒記憶體
+
+  if (bytes_read == 0 && length > 0) {
+    LOG_ERROR("Read 0 bytes. Offset "
+              << offset << " is at or beyond EOF for file " << path);
     return false;
   }
 
   if (file.bad()) {
-    LOG_ERROR("Error occurred while reading data from " << path);
+    LOG_ERROR("Fatal error occurred while reading data from " << path);
     return false;
   }
 
-  out_data.resize(file.gcount());
-
-  LOG_INFO("Read data successfully. The output result is ");
-  LOG_INFO("\"\"\"");
-  LOG_INFO(out_data);
-  LOG_INFO("\"\"\"");
-
+  LOG_INFO("Read " << bytes_read << " bytes successfully from "
+                   << chunk_handle);
   return true;
 }
 

@@ -1,3 +1,31 @@
+/**
+ * @file wal_manager_test.cpp
+ * * 📝 DEVELOPER NOTE: WHY IS THIS CATEGORIZED AS A UNIT TEST?
+ * * Academic definitions dictate that a pure unit test should never touch
+ * external resources like the file system. However, this test suite is
+ * intentionally categorized under 'unit/' due to the following pragmatic
+ * engineering trade-offs:
+ * * 1. Single Subject Under Test (SUT):
+ * The sole objective of this test is to validate the internal binary
+ * encoding/decoding boundaries, sequence sequencing, and crash-recovery logic
+ * of the WALManager class. No distributed components or network RPCs are
+ * involved here.
+ * * 2. High-Fidelity Validation over Mocking:
+ * The core responsibility of a Write-Ahead Log is data durability (ensuring
+ * data is safely flushed to the physical disk). Mocking the file system layer
+ * (e.g., via an in-memory stream) would bypass the validation of binary
+ * serialization alignment and file stream behaviors, rendering the test
+ * ineffective in catching real-world I/O bugs.
+ * * 3. Execution Speed & Isolation:
+ * The I/O operations are kept minimal (appending only a few small records) and
+ * are executed within milliseconds, preserving the fast-feedback loop expected
+ * of unit tests. Strict isolation and environment cleanliness are guaranteed
+ * via explicit environment cleanup in SetUp() and TearDown().
+ * * In modern software engineering parlance, this fits the definition of a
+ * "Sociable Unit Test" or "State-Based Unit Test"—a highly valuable pattern
+ * heavily utilized in low-level storage engines and infrastructure development.
+ */
+
 #include "wal_manager.h"
 
 #include <gtest/gtest.h>

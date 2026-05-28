@@ -49,12 +49,10 @@ void ChunkServer::Start() {
                           "Staged data not found or expired");
   }
 
-  // 組合出檔案路徑 (be aware of integration test!)
-  std::string filepath = "/tmp/mini_fs_chunks/" + request->chunk_handle();
-
+  std::string chunk_handle = request->chunk_handle();
   // 呼叫介面，不用管底層怎麼實作！
   bool success =
-      fs_->WriteFile(filepath, request->offset(), staged_data_opt.value());
+      fs_->WriteFile(chunk_handle, request->offset(), staged_data_opt.value());
 
   response->set_success(success);
   if (success) {
@@ -68,15 +66,21 @@ void ChunkServer::Start() {
     ::grpc::ServerContext* context, const ::mini_fs::ReadChunkRequest* request,
     ::mini_fs::ReadChunkReply* response) {
   // (be aware of integration test!
-  std::string file_path = "/tmp/mini_fs_chunks/" + request->chunk_handle();
   std::string out_data;
   bool success = fs_->ReadChunkData(request->chunk_handle(), request->offset(),
                                     request->length(), out_data);
 
-  response->set_success(success);
-  if (success) {
-    response->set_data(out_data);
+  if (out_data.empty()) {
+    return ::grpc::Status(::grpc::StatusCode::NOT_FOUND,
+                          "Result is empty. Not found");
   }
+
+  if (!success) {
+    return ::grpc::Status(::grpc::StatusCode::NOT_FOUND, "Read chunk failed.");
+  }
+
+  response->set_success(true);
+  response->set_data(out_data);
   return ::grpc::Status::OK;
 }
 
@@ -91,8 +95,8 @@ void ChunkServer::Start() {
 
   // To defend very large data!
   if (request->data().size() > kChunkSize) {
-    LOG_ERROR("Client tried to push oversized data: " << request->data().size()
-                                                      << " bytes.");
+    LOG_ERROR("[ChunkServer] Client tried to push oversized data: "
+              << request->data().size() << " bytes.");
     response->set_success(false);
     return ::grpc::Status(::grpc::StatusCode::OUT_OF_RANGE,
                           "Data size exceeds maximum allowed size.");
@@ -101,10 +105,10 @@ void ChunkServer::Start() {
   stag_buffer_.Put(request->data_id(), request->data());
 
   // keep track of data stream
-  LOG_INFO("Successfully staged data. [ID: "
+  LOG_INFO("[ChunkServer] Successfully staged data. [ID: "
            << request->data_id() << "] [Chunk: " << request->chunk_handle()
            << "] [Size: " << request->data().size() << " bytes]");
-
+  response->set_bytes_written(request->data().size());
   response->set_success(true);
   return ::grpc::Status::OK;
 }
