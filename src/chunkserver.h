@@ -62,6 +62,33 @@ class GrpcChunkServerMasterCommunicator : public ChunkServerMasterCommunicator {
   std::unique_ptr<mini_fs::MasterService::Stub> stub_;
 };
 
+class ChunkServerPeerCommunicator {
+ public:
+  virtual ~ChunkServerPeerCommunicator() = default;
+
+  // 只需要宣告我們會用到的功能！
+  virtual grpc::Status PushData(grpc::ClientContext* context,
+                                const mini_fs::PushDataRequest& request,
+                                mini_fs::PushDataReply* reply) = 0;
+};
+
+class GrpcChunkServerPeerCommunicator : public ChunkServerPeerCommunicator {
+ public:
+  explicit GrpcChunkServerPeerCommunicator(
+      std::shared_ptr<grpc::Channel> channel)
+      : stub_(mini_fs::ChunkServerService::NewStub(channel)) {}
+
+  grpc::Status PushData(grpc::ClientContext* context,
+                        const mini_fs::PushDataRequest& request,
+                        mini_fs::PushDataReply* reply) override {
+    // 這裡才真正呼叫底層的 gRPC Stub
+    return stub_->PushData(context, request, reply);
+  }
+
+ private:
+  std::unique_ptr<mini_fs::ChunkServerService::Stub> stub_;
+};
+
 class ChunkServer : public mini_fs::ChunkServerService::Service {
  public:
   ChunkServer(std::unique_ptr<ChunkServerMasterCommunicator> master_comm,
