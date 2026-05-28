@@ -7,11 +7,54 @@
 #include "utils/logger.h"
 
 /*
+ * ============================================================================
+ * DEVELOPER NOTE: Google Test and the "Friendship Inheritance Trap"
+ * ============================================================================
+ *
+ * Context:
+ * We use the `friend class MasterServiceTest;` declaration in our production
+ * classes (e.g., `Master`) to allow our test fixture to inspect internal state
+ * and trigger private methods (White-box testing) without breaking
+encapsulation.
+ *
+ * The Trap (Why direct access fails inside TEST_F):
+ * You might encounter a compilation error ("is a private member") when trying
+ * to access a private variable directly inside a `TEST_F` block, even though
+ * the fixture is explicitly declared as a friend.
+ * * Why does this happen?
+ * Under the hood, the Google Test macro `TEST_F(FixtureName, TestName)`
+ * generates a BRAND NEW subclass that inherits from your fixture.
+ * By C++ standard rules: **Friendship is NOT inherited.** * Therefore, the
+dynamically generated test subclass is NOT a friend of the
+ * target class and has no direct access to its private members.
+ *
+ * 1. When `friend` direct access WORKS:
+ * Inside `SetUp()`, `TearDown()`, or custom helper methods defined directly
+ * inside the `MasterServiceTest` fixture class. The fixture itself is the
+ * true friend.
+ *
+ * 2. The Solution for TEST_F (The Proxy Method Pattern):
+ * To access private members inside a `TEST_F` block, wrap the access in a
+ * `protected` proxy method inside the fixture:
+ * * class MasterServiceTest : public ::testing::Test {
+ * protected:
+ * // Proxy method exposing a reference to a private member
+ * auto& GetServerInfoMap() { return master_.chunk_server_info_; }
+ * * // Proxy method triggering a private function
+ * void TriggerSweepOnce() { master_.SweepOnce(); }
+ * };
+ * * Inside `TEST_F`, call `GetServerInfoMap()` or `TriggerSweepOnce()`.
+ * The test subclass inherits these protected methods, and the methods
+ * themselves execute with the fixture's friend privileges.
+ * ============================================================================
+ */
+
+/*
 Developer Note: Why Wrap Test Classes in Namespaces?
 Context:
-When using the friend class pattern to test private members of a class (e.g.,
-Master), we often encounter an "ambiguous reference" compilation error (e.g.,
-reference to 'MasterServiceTest' is ambiguous).
+When using the friend class pattern to test private members of a class
+(e.g., Master), we often encounter an "ambiguous reference" compilation
+error (e.g., reference to 'MasterServiceTest' is ambiguous).
 
 Root Cause (The Namespace Collision Trap):
 
@@ -20,19 +63,19 @@ MasterServiceTest; is forward-declared inside namespace mini_fs. To the
 compiler, its fully qualified name is mini_fs::MasterServiceTest.
 
 The Test Implementation: In the test file (master_test.cpp), defining class
-MasterServiceTest without an explicit namespace block automatically places it in
-the global namespace (::MasterServiceTest).
+MasterServiceTest without an explicit namespace block automatically places
+it in the global namespace (::MasterServiceTest).
 
-The Illusion of using namespace: Writing using namespace mini_fs; only imports
-existing symbols into the current scope for convenience; it does not place newly
-defined classes into the mini_fs namespace.
+The Illusion of using namespace: Writing using namespace mini_fs; only
+imports existing symbols into the current scope for convenience; it does not
+place newly defined classes into the mini_fs namespace.
 
 The Ambiguity: When the Google Test macro TEST_F(MasterServiceTest, ...)
 expands, the compiler searches for the class name. It finds both the global
 ::MasterServiceTest (the one just defined) and the imported
-mini_fs::MasterServiceTest (the forward declaration from the header). Unable to
-decide which one to use, the compiler panics and throws an ambiguous reference
-error.
+mini_fs::MasterServiceTest (the forward declaration from the header). Unable
+to decide which one to use, the compiler panics and throws an ambiguous
+reference error.
 
 The Solution:
 Instead of using using namespace mini_fs;, explicitly wrap the entire test
@@ -40,22 +83,23 @@ fixture and all TEST_F cases inside a namespace mini_fs { ... } block.
 
 Why is this a Best Practice in C++?
 
-Precise Friend Mapping: It explicitly informs the compiler that the test class
-being implemented is the exact same mini_fs::MasterServiceTest declared as a
-friend in the header, successfully unlocking access to private members.
+Precise Friend Mapping: It explicitly informs the compiler that the test
+class being implemented is the exact same mini_fs::MasterServiceTest
+declared as a friend in the header, successfully unlocking access to private
+members.
 
 Prevents Global Pollution: It keeps the global namespace clean, ensuring the
 test code shares the exact same scoping and symbol resolution rules as the
 production code.
 
-Avoids ODR (One Definition Rule) Violations: In large-scale distributed systems,
-keeping test helpers, fixtures, and mocks encapsulated within specific (or
-anonymous) namespaces prevents the linker from confusing identically named
-helper classes across different translation units (test files).
+Avoids ODR (One Definition Rule) Violations: In large-scale distributed
+systems, keeping test helpers, fixtures, and mocks encapsulated within
+specific (or anonymous) namespaces prevents the linker from confusing
+identically named helper classes across different translation units (test
+files).
 */
 
 namespace mini_fs {
-
 class MockWALManager : public IWALManager {
  public:
   MOCK_METHOD(bool, AppendLog, (const mini_fs::WALRecord& record), (override));
@@ -83,11 +127,13 @@ class MasterServiceTest : public ::testing::Test {
   static void SetUpTestSuite() {
     Logger::enable_info = false;
     Logger::enable_error = false;
+    Logger::enable_warn = false;
   }
 
   static void TearDownTestSuite() {
     Logger::enable_info = true;
     Logger::enable_error = true;
+    Logger::enable_warn = true;
   }
 
   // SetUp() runs automatically before each TEST_F
@@ -144,6 +190,12 @@ class MasterServiceTest : public ::testing::Test {
     ::grpc::ServerContext create_context;
     master_.CreateFile(&create_context, &create_req, &create_rep);
   }
+
+  std::unordered_map<std::string, ChunkServerInfo>& GetServerInfoMap() {
+    return master_.chunk_server_info_;
+  }
+
+  void TriggerSweepOnce() { master_.SweepOnce(); }
 };
 
 // ===================================================================
@@ -400,5 +452,44 @@ TEST_F(MasterServiceTest, GetChunkLocation_FailsWhenAllServersDead) {
   EXPECT_FALSE(status.ok());
   EXPECT_EQ(status.error_code(), ::grpc::StatusCode::UNAVAILABLE);
   EXPECT_EQ(status.error_message(), "There is no server alive");
+}
+
+// ===================================================================
+// Test: Background Sweeper State Transitions (Time Travel Test)
+// ===================================================================
+TEST_F(MasterServiceTest, SweeperLoop_TransitionsAndEvictsServers) {
+  auto& server_info = GetServerInfoMap();
+  // 1. 手動塞入三台假伺服器
+  server_info["server-alive:50051"] = {
+      ServerState::ALIVE,
+      std::chrono::steady_clock::now()  // 剛剛才發送心跳
+  };
+
+  server_info["server-stale:50051"] = {
+      ServerState::ALIVE,
+      std::chrono::steady_clock::now() -
+          std::chrono::seconds(15)  // 15秒前發送 (應該變 STALE)
+  };
+
+  server_info["server-dead:50051"] = {
+      ServerState::STALE,
+      std::chrono::steady_clock::now() -
+          std::chrono::seconds(605)  // 605秒前發送 (應該被刪除)
+  };
+
+  // 2. Act: 手動觸發一次清理 (不需要真的等 600 秒！)
+  TriggerSweepOnce();
+
+  // 3. Assert: 驗證狀態是否正確轉換
+  // ALIVE 應該還活著
+  EXPECT_TRUE(server_info.count("server-alive:50051"));
+  EXPECT_EQ(server_info["server-alive:50051"].state, ServerState::ALIVE);
+
+  // STALE 應該被降級
+  EXPECT_TRUE(server_info.count("server-stale:50051"));
+  EXPECT_EQ(server_info["server-stale:50051"].state, ServerState::STALE);
+
+  // DEAD 應該被無情踢除
+  EXPECT_FALSE(server_info.count("server-dead:50051"));
 }
 }  // namespace mini_fs

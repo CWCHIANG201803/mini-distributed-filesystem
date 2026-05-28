@@ -63,33 +63,31 @@ Master::~Master() {
 void Master::SweeperLoop() {
   while (is_running_) {
     std::this_thread::sleep_for(std::chrono::seconds(2));
-    {
-      std::unique_lock<std::shared_mutex> lock(mtx_);
+    SweepOnce();
+  }
+}
 
-      for (auto it = chunk_server_info_.begin();
-           it != chunk_server_info_.end();) {
-        auto& info = it->second;
-        auto duration =
-            std::chrono::duration_cast<std::chrono::seconds>(
-                std::chrono::steady_clock::now() - info.last_heartbeat)
-                .count();
+void Master::SweepOnce() {
+  std::unique_lock<std::shared_mutex> lock(mtx_);
+  auto now = std::chrono::steady_clock::now();  // 提取到迴圈外，效能更好
 
-        // update server state to STALE if heartbeat msg is not sent more than
-        // 10 secs
-        if (info.state == ServerState::ALIVE && duration >= 10) {
-          info.state = ServerState::STALE;
-        }
+  for (auto it = chunk_server_info_.begin(); it != chunk_server_info_.end();) {
+    auto& info = it->second;
+    auto duration = std::chrono::duration_cast<std::chrono::seconds>(
+                        now - info.last_heartbeat)
+                        .count();
 
-        // remove server from the list if heartbeat msg is either not sent more
-        // than 600 secs or flagged as dead
-        if ((info.state == ServerState::STALE && duration > 600) ||
-            info.state == ServerState::DEAD) {
-          // delete the dead server and move to the next legal target
-          it = chunk_server_info_.erase(it);
-        } else {
-          it++;
-        }
-      }
+    // 狀態機：ALIVE -> STALE
+    if (info.state == ServerState::ALIVE && duration >= 10) {
+      info.state = ServerState::STALE;
+    }
+
+    // 狀態機：STALE -> DEAD -> 移除
+    if ((info.state == ServerState::STALE && duration > 600) ||
+        info.state == ServerState::DEAD) {
+      it = chunk_server_info_.erase(it);
+    } else {
+      it++;
     }
   }
 }
@@ -207,6 +205,14 @@ void Master::SweeperLoop() {
     const ::mini_fs::GetChunkLocationRequest* request,
     ::mini_fs::GetChunkLocationReply* response) {
   {
+    /*
+    The giant lock is expedient solution where performance is not considered.
+    At phase 1, to ensure consistency between chunk_leases_ and
+    chunk_server_info_, the unique lock is adopted. Neverthelss, it will become
+    bottleneck in the scenario of high-concurrency.
+    In the following step, we will enhance management of lock on metadata and
+    lease, try to downgrade the file search process to `shared_lock`.
+    */
     std::unique_lock<std::shared_mutex> lock(mtx_);
     std::string file_name = request->filename();
     MetadataNode* node = namespace_manager_.FindNode(file_name);
@@ -251,8 +257,10 @@ void Master::SweeperLoop() {
           std::chrono::seconds(60);  // expiration time
     }
 
-    // prepare the response
-    LeaseInfo lease_info = chunk_leases_[chunk_handle];
+    // why do we use const reference here?
+    // The result is a pair of vector and string, which takes some memory usage
+    // For performance, use const reference to avoid deep copy!
+    const auto& lease_info = chunk_leases_[chunk_handle];
     response->set_primary_location(lease_info.primary);
     for (const std::string& secondary_ip : lease_info.secondaries) {
       response->add_secondary_locations(secondary_ip);

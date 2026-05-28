@@ -92,6 +92,8 @@ class Master : public mini_fs::MasterService::Service {
       const ::mini_fs::GetChunkLocationRequest* request,
       ::mini_fs::GetChunkLocationReply* response) override;
 
+  void SweepOnce();
+
  private:
   std::unordered_map<std::string, ChunkServerInfo> chunk_server_info_;
 
@@ -103,6 +105,7 @@ class Master : public mini_fs::MasterService::Service {
 
   std::thread sweeper_thread_;
   void SweeperLoop();
+
   std::vector<std::string> GetAliveServers(const std::string& chunk_handle);
 
   std::unique_ptr<MetadataNode> root_;
