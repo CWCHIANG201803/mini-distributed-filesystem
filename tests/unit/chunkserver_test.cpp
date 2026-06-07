@@ -35,11 +35,13 @@ class ChunkServerTest : public ::testing::Test {
     auto mock_cs_peer_comm =
         std::make_unique<MockChunkServerPeerCommunicator>();
     mock_master_comm_ = mock_comm.get();
+    mock_peer_comm_ = mock_cs_peer_comm.get();
     chunk_server_ = std::make_unique<mini_fs::ChunkServer>(
         std::move(mock_comm), std::move(mock_cs_peer_comm), "127.0.0.1:50051",
         nullptr);
   }
   MockChunkServerMasterCommunicator* mock_master_comm_;
+  MockChunkServerPeerCommunicator* mock_peer_comm_;
 };
 
 TEST_F(ChunkServerTest, SendHeartbeatSuccessfully) {
@@ -137,6 +139,66 @@ TEST_F(ChunkServerTest, SendHeartbeatOnce_FailsWhenMasterDown) {
 
   // 驗證 ChunkServer 應該優雅地回傳 false，而不是直接 Crash
   EXPECT_FALSE(success);
+}
+
+// 🌟 測試：流水線成功轉發，且正確執行 Pop Front 剔除自己
+TEST_F(ChunkServerTest,
+       PushData_ForwardsToNextReplica_WhenDownstreamIsNotEmpty) {
+  // [Arrange] 準備一包帶有 2 個下游的資料
+  mini_fs::PushDataRequest req;
+  req.set_chunk_handle("ch-pipeline-1");
+  req.set_data_id("data-id-999");
+  req.set_data("Linear Pipeline Data!");
+  // 假設名單上有 B 跟 C
+  req.add_downstream_replicas("192.168.1.102:50051");  // B (Next)
+  req.add_downstream_replicas("192.168.1.103:50051");  // C (Next-Next)
+
+  mini_fs::PushDataReply rep;
+  ::grpc::ServerContext context;
+
+  // 攔截 PeerCommunicator，檢查轉發出去的封包對不對！
+  EXPECT_CALL(*mock_peer_comm_, ForwardData("192.168.1.102:50051", _))
+      .WillOnce([](const std::string& target_ip,
+                   const mini_fs::PushDataRequest& fwd_req) {
+        // 核心斷言：檢查 B 拿到的名單是不是只剩下 C (長度為 1)
+        EXPECT_EQ(fwd_req.downstream_replicas_size(), 1);
+        EXPECT_EQ(fwd_req.downstream_replicas(0), "192.168.1.103:50051");
+        // 資料是否完好無損
+        EXPECT_EQ(fwd_req.data(), "Linear Pipeline Data!");
+        return ::grpc::Status::OK;
+      });
+
+  // [Act]
+  ::grpc::Status status = chunk_server_->PushData(&context, &req, &rep);
+
+  // [Assert]
+  EXPECT_TRUE(status.ok());
+  EXPECT_TRUE(rep.success());
+}
+
+TEST_F(ChunkServerTest, PushData_ReturnsError_WhenForwardingFails) {
+  // [Arrange]
+  mini_fs::PushDataRequest req;
+  req.set_chunk_handle("ch-pipeline-2");
+  req.set_data_id("data-id-888");
+  req.set_data("Data to drop");
+  req.add_downstream_replicas("192.168.1.102:50051");  // B (Next)
+
+  mini_fs::PushDataReply rep;
+  ::grpc::ServerContext context;
+
+  // 模擬 B 機器掛掉了，連線回傳 UNAVAILABLE
+  EXPECT_CALL(*mock_peer_comm_, ForwardData("192.168.1.102:50051", _))
+      .WillOnce(Return(::grpc::Status(::grpc::StatusCode::UNAVAILABLE,
+                                      "Next replica is dead")));
+
+  // [Act]
+  ::grpc::Status status = chunk_server_->PushData(&context, &req, &rep);
+
+  // [Assert] 驗證自己 (A) 也會對上游回傳相同的錯誤
+  EXPECT_FALSE(status.ok());
+  EXPECT_EQ(status.error_code(), ::grpc::StatusCode::UNAVAILABLE);
+  EXPECT_EQ(status.error_message(), "Next replica is dead");
 }
 
 // ========= ChunkServerTest End =========

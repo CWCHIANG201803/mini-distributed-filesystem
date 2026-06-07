@@ -106,9 +106,10 @@ void ChunkServer::Start() {
   // the data structure itself has unique lock, there is no need to lock again.
   stag_buffer_.Put(request->data_id(), request->data());
 
+  std::string next_target = "";
   if (request->downstream_replicas_size() > 0) {
     // take the first
-    std::string next_target = request->downstream_replicas(0);
+    next_target = request->downstream_replicas(0);
 
     mini_fs::PushDataRequest forward_request;
     forward_request.set_chunk_handle(request->chunk_handle());
@@ -116,7 +117,7 @@ void ChunkServer::Start() {
     forward_request.set_data(request->data());
 
     // pop front
-    for (int i = 0; i < request->downstream_replicas_size(); ++i) {
+    for (int i = 1; i < request->downstream_replicas_size(); ++i) {
       forward_request.add_downstream_replicas(request->downstream_replicas(i));
     }
 
@@ -131,8 +132,7 @@ void ChunkServer::Start() {
   response->set_bytes_written(request->data().size());
 
   LOG_INFO("[ChunkServer] Successfully forward data");
-  LOG_INFO("[ChunkServer] next chunk server "
-           << request->downstream_replicas(0));
+  LOG_INFO("[ChunkServer] next chunk server " << next_target);
   LOG_INFO("[ChunkServer] data id " << request->data_id());
   LOG_INFO("[ChunkServer] chunk handle " << request->chunk_handle());
   LOG_INFO("[ChunkServer] data size " << request->data().size());
