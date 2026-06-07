@@ -32,9 +32,12 @@ class ChunkServerTest : public ::testing::Test {
     Logger::enable_info = false;
     Logger::enable_error = false;
     auto mock_comm = std::make_unique<MockChunkServerMasterCommunicator>();
+    auto mock_cs_peer_comm =
+        std::make_unique<MockChunkServerPeerCommunicator>();
     mock_master_comm_ = mock_comm.get();
     chunk_server_ = std::make_unique<mini_fs::ChunkServer>(
-        std::move(mock_comm), "127.0.0.1:50051", nullptr);
+        std::move(mock_comm), std::move(mock_cs_peer_comm), "127.0.0.1:50051",
+        nullptr);
   }
   MockChunkServerMasterCommunicator* mock_master_comm_;
 };
@@ -163,6 +166,7 @@ class ChunkServerWriteTest : public ::testing::Test {
     // 把假硬碟注入給 ChunkServer！完全不碰真實硬碟！
     chunk_server_ = std::make_unique<ChunkServer>(
         std::make_unique<MockChunkServerMasterCommunicator>(),
+        std::make_unique<MockChunkServerPeerCommunicator>(),
         "192.168.1.100:50051", mock_fs_);
   }
 };
@@ -214,6 +218,7 @@ class ChunkServerReadTest : public ::testing::Test {
     mock_fs_ = std::make_shared<MockFileSystem>();
     chunk_server_ = std::make_unique<ChunkServer>(
         std::make_unique<MockChunkServerMasterCommunicator>(),
+        std::make_unique<MockChunkServerPeerCommunicator>(),
         "192.168.1.100:50051", mock_fs_);
   }
 };

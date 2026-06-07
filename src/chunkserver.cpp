@@ -8,8 +8,10 @@ using namespace mini_fs;
 
 ChunkServer::ChunkServer(
     std::unique_ptr<ChunkServerMasterCommunicator> master_comm,
+    std::unique_ptr<ChunkServerPeerCommunicator> peer_comm,
     const std::string& serverAddress, std::shared_ptr<IFileSystem> fs)
     : master_comm_(std::move(master_comm)),
+      peer_comm_(std::move(peer_comm)),
       serverAddress_(serverAddress),
       fs_(fs) {
   LOG_INFO("[ChunkServer] Init the chunk server " << serverAddress_);
@@ -104,11 +106,36 @@ void ChunkServer::Start() {
   // the data structure itself has unique lock, there is no need to lock again.
   stag_buffer_.Put(request->data_id(), request->data());
 
-  // keep track of data stream
-  LOG_INFO("[ChunkServer] Successfully staged data. [ID: "
-           << request->data_id() << "] [Chunk: " << request->chunk_handle()
-           << "] [Size: " << request->data().size() << " bytes]");
-  response->set_bytes_written(request->data().size());
+  if (request->downstream_replicas_size() > 0) {
+    // take the first
+    std::string next_target = request->downstream_replicas(0);
+
+    mini_fs::PushDataRequest forward_request;
+    forward_request.set_chunk_handle(request->chunk_handle());
+    forward_request.set_data_id(request->data_id());
+    forward_request.set_data(request->data());
+
+    // pop front
+    for (int i = 0; i < request->downstream_replicas_size(); ++i) {
+      forward_request.add_downstream_replicas(request->downstream_replicas(i));
+    }
+
+    grpc::Status status = peer_comm_->ForwardData(next_target, forward_request);
+
+    if (!status.ok()) {
+      return status;
+    }
+  }
+
   response->set_success(true);
+  response->set_bytes_written(request->data().size());
+
+  LOG_INFO("[ChunkServer] Successfully forward data");
+  LOG_INFO("[ChunkServer] next chunk server "
+           << request->downstream_replicas(0));
+  LOG_INFO("[ChunkServer] data id " << request->data_id());
+  LOG_INFO("[ChunkServer] chunk handle " << request->chunk_handle());
+  LOG_INFO("[ChunkServer] data size " << request->data().size());
+
   return ::grpc::Status::OK;
 }

@@ -97,7 +97,8 @@ class MiniFSEndToEndTest : public ::testing::Test {
       auto real_fs = std::make_shared<LocalFileSystem>();
 
       auto cs_service = std::make_unique<ChunkServer>(
-          std::make_unique<GrpcChunkServerMasterCommunicator>(channel), address,
+          std::make_unique<GrpcChunkServerMasterCommunicator>(channel),
+          std::make_unique<GrpcChunkServerPeerCommunicator>(channel), address,
           real_fs);
 
       grpc::ServerBuilder cs_builder;

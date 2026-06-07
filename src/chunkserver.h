@@ -70,6 +70,9 @@ class ChunkServerPeerCommunicator {
   virtual grpc::Status PushData(grpc::ClientContext* context,
                                 const mini_fs::PushDataRequest& request,
                                 mini_fs::PushDataReply* reply) = 0;
+  virtual grpc::Status ForwardData(
+      const std::string& target_ip,
+      const mini_fs::PushDataRequest& forward_request) = 0;
 };
 
 class GrpcChunkServerPeerCommunicator : public ChunkServerPeerCommunicator {
@@ -85,6 +88,19 @@ class GrpcChunkServerPeerCommunicator : public ChunkServerPeerCommunicator {
     return stub_->PushData(context, request, reply);
   }
 
+  grpc::Status ForwardData(
+      const std::string& target_ip,
+      const mini_fs::PushDataRequest& forward_request) override {
+    auto channel =
+        grpc::CreateChannel(target_ip, grpc::InsecureChannelCredentials());
+    auto stub = mini_fs::ChunkServerService::NewStub(channel);
+
+    mini_fs::PushDataReply reply;
+    grpc::ClientContext context;
+
+    return stub->PushData(&context, forward_request, &reply);
+  }
+
  private:
   std::unique_ptr<mini_fs::ChunkServerService::Stub> stub_;
 };
@@ -92,6 +108,7 @@ class GrpcChunkServerPeerCommunicator : public ChunkServerPeerCommunicator {
 class ChunkServer : public mini_fs::ChunkServerService::Service {
  public:
   ChunkServer(std::unique_ptr<ChunkServerMasterCommunicator> master_comm,
+              std::unique_ptr<ChunkServerPeerCommunicator> peer_comm,
               const std::string& serverAddress,
               std::shared_ptr<IFileSystem> fs);
   void Start();
@@ -113,6 +130,7 @@ class ChunkServer : public mini_fs::ChunkServerService::Service {
   std::shared_ptr<IFileSystem> fs_;
   std::unique_ptr<ChunkServerMasterCommunicator> master_comm_;
   StagingBuffer stag_buffer_;
+  std::unique_ptr<ChunkServerPeerCommunicator> peer_comm_;
 };
 
 }  // namespace mini_fs
