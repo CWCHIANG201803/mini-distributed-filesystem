@@ -133,15 +133,20 @@ bool Client::FetchDataFromChunkServer(const std::string& chunkserver_ip,
   return true;
 }
 
-bool Client::InternalPushData(const std::string& ip,
-                              const std::string& chunk_handle,
-                              const std::string& data_id,
-                              const std::string& data) {
+bool Client::InternalPushData(
+    const std::string& ip, const std::string& chunk_handle,
+    const std::string& data_id, const std::string& data,
+    const std::vector<std::string>& downstream_replicas) {  // 👈 接收名單
   ::grpc::ClientContext context;
   mini_fs::PushDataRequest req;
   req.set_chunk_handle(chunk_handle);
   req.set_data_id(data_id);
   req.set_data(data);
+
+  // 🌟 將下游名單塞進 Protobuf 的 repeated 欄位裡
+  for (const std::string& next_ip : downstream_replicas) {
+    req.add_downstream_replicas(next_ip);
+  }
 
   mini_fs::PushDataReply rep;
   ::grpc::Status status = cs_comm_->PushData(ip, &context, req, &rep);
@@ -153,13 +158,12 @@ bool Client::InternalPushData(const std::string& ip,
   }
 
   if (!rep.success()) {
-    LOG_ERROR("[Client] chunk server refuses writing data");
+    LOG_ERROR("[Client] chunk server refuses writing data or pipeline broke");
     return false;
   }
 
-  LOG_INFO(
-      "[Client] Pushing data to the target is successful. The bytes of data "
-      << rep.bytes_written());
+  LOG_INFO("[Client] Pushing data to the pipeline is successful. Bytes: "
+           << rep.bytes_written());
 
   return true;
 }
@@ -228,33 +232,34 @@ bool Client::InternalSendWriteCommand(
 
   // Data flow
   std::string data_id = mini_fs::utils::GenerateDataID();
+
   std::vector<std::string> all_replicas{primary_ip};
   all_replicas.insert(all_replicas.begin() + 1, secondary_ips.begin(),
                       secondary_ips.end());
 
-  // currently, we send out writing request in star shape, but
-  // in the future, pipeline will be introduced for push data
-  std::vector<std::future<bool>> push_results;
-  for (const std::string& ip : all_replicas) {
-    push_results.push_back(std::async(
-        std::launch::async, [this, ip, chunk_handle, data_id, &data]() {
-          return this->InternalPushData(ip, chunk_handle, data_id, data);
-        }));
+  // 1. 決定第一站與下游名單
+  // (Ticket 裡的 Network Distance Sorting 先以陣列順序作為基礎實作)
+  std::string first_target = all_replicas[0];
+  std::vector<std::string> downstream(all_replicas.begin() + 1,
+                                      all_replicas.end());
+
+  LOG_INFO("[Client] Initiating Linear Pipeline. Head Node: "
+           << first_target << ", Pipeline length: " << all_replicas.size());
+
+  // 2. Client 不再需要多執行緒廣播！只要對第一站發起一次呼叫即可！
+  bool push_success =
+      InternalPushData(first_target, chunk_handle, data_id, data, downstream);
+
+  // 3. 檢查流水線是否全線貫通
+  if (!push_success) {
+    return ::grpc::Status(
+        ::grpc::StatusCode::UNAVAILABLE,
+        "Pipeline data push failed. A node in the chain might be dead.");
   }
 
-  // 4. 等待所有人回傳結果 (Wait & Check)
-  bool all_success = true;
-  for (auto& fut : push_results) {
-    if (!fut.get()) {  // 這裡會 Block 直到該 RPC 結束
-      all_success = false;
-    }
-  }
-
-  if (!all_success) {
-    return ::grpc::Status(::grpc::StatusCode::UNAVAILABLE,
-                          "Some replicas failed to receive data");
-  }
-
+  // ==========================================
+  // 🎮 Control Flow: Send Write Command
+  // ==========================================
   if (!InternalSendWriteCommand(primary_ip, chunk_handle, data_id,
                                 offset_in_chunk, secondary_ips)) {
     return ::grpc::Status(::grpc::StatusCode::UNAVAILABLE,

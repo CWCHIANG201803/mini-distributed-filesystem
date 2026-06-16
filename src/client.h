@@ -181,8 +181,10 @@ class Client {
   bool FetchDataFromChunkServer(const std::string& chunkserver_ip,
                                 const std::string& handle, int offset,
                                 int length, std::string& out_data);
+
   bool InternalPushData(const std::string& ip, const std::string& chunk_handle,
-                        const std::string& data_id, const std::string& data);
+                        const std::string& data_id, const std::string& data,
+                        const std::vector<std::string>& downstream_replicas);
 
   bool InternalSendWriteCommand(
       const std::string& primary_ip, const std::string& chunk_handle,

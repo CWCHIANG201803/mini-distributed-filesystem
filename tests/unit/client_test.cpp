@@ -264,12 +264,25 @@ TEST_F(ClientTest, WriteFileSuccess) {
       });
 
   EXPECT_CALL(*mock_cs_comm, PushData(_, _, _, _))
-      .Times(3)
-      .WillRepeatedly([](const std::string& chunkserver_ip,
-                         grpc::ClientContext* context,
-                         const ::mini_fs::PushDataRequest& request,
-                         ::mini_fs::PushDataReply* reply) {
-        // 必須設定 success 為 true 並回傳 OK
+      .Times(1)  // 🚀 線性管線下，Client 真的只會主動 Push 1 次！
+      .WillOnce([](const std::string& chunkserver_ip,
+                   grpc::ClientContext* context,
+                   const ::mini_fs::PushDataRequest& request,
+                   ::mini_fs::PushDataReply* reply) {
+        // 1. 驗證 Client 是否真的只把資料倒給第一台機器 (Head Node)
+        EXPECT_EQ(chunkserver_ip, "192.168.0.101:50051");
+
+        // 2. 驗證 Client 有沒有正確打包下游接力名單 (Ticket 的核心 AC)
+        // 扣除第一台，應該剩下 2 台 Secondary 需要接力
+        EXPECT_EQ(request.downstream_replicas_size(), 2);
+        EXPECT_EQ(request.downstream_replicas(0), "192.168.0.102:50051");
+        EXPECT_EQ(request.downstream_replicas(1), "192.168.0.103:50051");
+
+        // 3. 驗證控制代號與資料是否完好
+        EXPECT_FALSE(request.data_id().empty());
+        EXPECT_EQ(request.data(), "how are you doing");
+
+        // 假裝這台 ChunkServer 成功收下，管線暢通
         reply->set_success(true);
         return ::grpc::Status::OK;
       });
@@ -304,16 +317,11 @@ TEST_F(ClientTest, WriteFileSuccess) {
   EXPECT_TRUE(status.ok());
 }
 
-
 class ClientToChunkServerTest : public ::testing::Test {
  protected:
+  void SetUp() override {}
 
-  void SetUp() override {
-  }
-
-  void TearDown() override {
-    
-  }
+  void TearDown() override {}
 };
 
 // 測試：成功從 ChunkServer 讀取資料

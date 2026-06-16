@@ -86,15 +86,27 @@ TEST_F(CommandLineInterfaceTest, CommandWrite_ValidInput) {
       });
 
   // --- 劇本 2：Data Flow (PushData) ---
-  // 預期會對 Primary + 2 個 Secondary 同時發送，總共 3 次
   EXPECT_CALL(*cs_ptr, PushData(_, _, _, _))
-      .Times(3)
-      .WillRepeatedly([](const std::string& ip, ::grpc::ClientContext*,
-                         const ::mini_fs::PushDataRequest& req,
-                         ::mini_fs::PushDataReply* response) {
-        EXPECT_EQ(req.data(), "Hello World!");  // 驗證資料確實送到了暫存區
-        response->set_success(true);
-        response->set_bytes_written(req.data().length());
+      .Times(1)  // 🚀 線性管線下，Client 真的只會主動 Push 1 次！
+      .WillOnce([](const std::string& chunkserver_ip,
+                   grpc::ClientContext* context,
+                   const ::mini_fs::PushDataRequest& request,
+                   ::mini_fs::PushDataReply* reply) {
+        // 1. 驗證 Client 是否真的只把資料倒給第一台機器 (Head Node)
+        EXPECT_EQ(chunkserver_ip, "192.168.1.100:50052");
+
+        // 2. 驗證 Client 有沒有正確打包下游接力名單 (Ticket 的核心 AC)
+        // 扣除第一台，應該剩下 2 台 Secondary 需要接力
+        EXPECT_EQ(request.downstream_replicas_size(), 2);
+        EXPECT_EQ(request.downstream_replicas(0), "192.168.3.100:50052");
+        EXPECT_EQ(request.downstream_replicas(1), "192.168.4.100:50052");
+
+        // 3. 驗證控制代號與資料是否完好
+        EXPECT_FALSE(request.data_id().empty());
+        EXPECT_EQ(request.data(), "Hello World!");
+
+        // 假裝這台 ChunkServer 成功收下，管線暢通
+        reply->set_success(true);
         return ::grpc::Status::OK;
       });
 
