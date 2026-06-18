@@ -60,7 +60,7 @@ message GetChunkLocationReply {
 service ChunkServerService {
     rpc WriteChunk(WriteChunkRequest) returns (WriteChunkReply) {}
     rpc ReadChunk(ReadChunkRequest) returns (ReadChunkReply) {}
-    rpc PushData(PushDataRequest) returns (PushDataReply) {}
+    rpc PushData(stream PushDataRequest) returns (PushDataReply) {}
 }
 
 message WriteChunkRequest {
