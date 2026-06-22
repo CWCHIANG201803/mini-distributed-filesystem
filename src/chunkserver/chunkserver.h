@@ -5,10 +5,9 @@
 
 #include <memory>
 
-#include "chunkserver_communicators.h"
-#include "file_system.h"
+#include "fs/file_system.h"
 #include "mini_fs.grpc.pb.h"
-#include "push_data_stream.h"
+#include "network/chunkserver_communicators.h"
 #include "staging_buffer.h"
 
 namespace mini_fs {

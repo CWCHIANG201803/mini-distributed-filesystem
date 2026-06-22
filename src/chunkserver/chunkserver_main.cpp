@@ -3,7 +3,7 @@
 #include <iostream>
 
 #include "chunkserver.h"
-#include "local_file_system.h"
+#include "fs/local_file_system.h"
 #include "utils/logger.h"
 
 using namespace mini_fs;

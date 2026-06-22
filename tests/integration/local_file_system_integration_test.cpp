@@ -7,7 +7,7 @@
 #include <thread>
 #include <vector>
 
-#include "local_file_system.h"
+#include "fs/local_file_system.h"
 #include "utils/logger.h"
 
 namespace mini_fs {

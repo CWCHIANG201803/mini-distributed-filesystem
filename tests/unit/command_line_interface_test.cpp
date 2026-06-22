@@ -1,4 +1,4 @@
-#include "command_line_interface.h"
+#include "client/command_line_interface.h"
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>

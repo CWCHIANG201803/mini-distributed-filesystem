@@ -1,4 +1,4 @@
-#include "client.h"
+#include "client/client.h"
 
 #include <gmock/gmock.h>
 #include <grpcpp/grpcpp.h>

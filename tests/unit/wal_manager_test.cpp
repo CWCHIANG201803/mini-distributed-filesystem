@@ -26,7 +26,7 @@
  * heavily utilized in low-level storage engines and infrastructure development.
  */
 
-#include "wal_manager.h"
+#include "master/wal_manager.h"
 
 #include <gtest/gtest.h>
 

@@ -2,7 +2,7 @@
 #include <gmock/gmock.h>
 #include <grpcpp/grpcpp.h>
 
-#include "i_chunkserver_communicators.h"
+#include "network/i_chunkserver_communicators.h"
 
 namespace mini_fs {
 class MockChunkServerMasterCommunicator : public ChunkServerMasterCommunicator {

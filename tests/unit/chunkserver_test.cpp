@@ -1,4 +1,4 @@
-#include "chunkserver.h"
+#include "chunkserver/chunkserver.h"
 
 #include <gmock/gmock.h>
 #include <grpcpp/grpcpp.h>
@@ -7,8 +7,8 @@
 #include <filesystem>
 #include <fstream>
 
-#include "chunkserver.h"
-#include "file_system.h"
+#include "chunkserver/chunkserver.h"
+#include "fs/file_system.h"
 #include "utils/constants.h"
 #include "utils/logger.h"
 

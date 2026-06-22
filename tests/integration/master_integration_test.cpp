@@ -8,11 +8,11 @@
 #include <thread>
 #include <vector>
 
-#include "chunkserver.h"
-#include "local_file_system.h"
-#include "master.h"
+#include "chunkserver/chunkserver.h"
+#include "fs/local_file_system.h"
+#include "master/master.h"
+#include "master/wal_manager.h"
 #include "utils/logger.h"
-#include "wal_manager.h"
 
 namespace fs = std::filesystem;
 

@@ -2,8 +2,8 @@
 
 #include <memory>
 
-#include "client_communicator.h"
 #include "mini_fs.grpc.pb.h"
+#include "network/client_communicator.h"
 
 namespace mini_fs {
 class Client {

@@ -2,8 +2,8 @@
 #include <gmock/gmock.h>
 #include <grpcpp/grpcpp.h>
 
-#include "i_client_communicator.h"
-#include "master.h"
+#include "master/master.h"
+#include "network/i_client_communicator.h"
 
 namespace mini_fs {
 class MockClientMasterCommunicator : public ClientMasterCommunicator {

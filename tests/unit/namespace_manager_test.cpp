@@ -1,4 +1,4 @@
-#include "namespace_manager.h"
+#include "master/namespace_manager.h"
 
 #include <gtest/gtest.h>
 

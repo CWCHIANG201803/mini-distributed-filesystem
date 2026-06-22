@@ -45,7 +45,7 @@ add_library(utils_lib src/utils/utils.cpp)
 target_include_directories(utils_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(utils_lib PUBLIC Boost::uuid)
 
-add_library(wal_lib src/wal_manager.cpp ${PROTO_HDRS})
+add_library(wal_lib src/master/wal_manager.cpp ${PROTO_HDRS})
 
 # 秘訣 2: 告訴編譯器要去 build/ 目錄 (BINARY_DIR) 裡面尋找產生的 wal_record.pb.h
 target_include_directories(wal_lib PUBLIC
@@ -61,23 +61,39 @@ target_link_libraries(wal_lib
 )
 
 # generate executable
-add_executable(chunkserver src/chunkserver.cpp src/chunkserver_main.cpp src/local_file_system.cpp src/staging_buffer.cpp ${PROTO_SRCS} ${GRPC_SRCS})
+add_executable(chunkserver 
+                src/chunkserver/chunkserver.cpp 
+                src/chunkserver/chunkserver_main.cpp 
+                src/fs/local_file_system.cpp 
+                src/chunkserver/staging_buffer.cpp ${PROTO_SRCS} ${GRPC_SRCS})
 # link required libraries
 target_link_libraries(chunkserver PRIVATE gRPC::grpc++ protobuf::libprotobuf )
 # add build to search path so that #include "mini_fs.grpc.pb.h" can work
-target_include_directories(chunkserver PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/src")
+target_include_directories(chunkserver PRIVATE 
+                        "${CMAKE_CURRENT_BINARY_DIR}" 
+                        "${CMAKE_SOURCE_DIR}/src"
+                        ${CMAKE_CURRENT_SOURCE_DIR}/chunkserver
+                        )
 
-add_executable(master src/master.cpp src/master_main.cpp ${PROTO_SRCS} ${GRPC_SRCS}
-    src/namespace_manager.cpp)
+add_executable(master 
+                src/master/master.cpp 
+                src/master/master_main.cpp ${PROTO_SRCS} ${GRPC_SRCS}
+                src/master/namespace_manager.cpp)
 target_link_libraries(master PRIVATE gRPC::grpc++ protobuf::libprotobuf wal_lib)
-target_include_directories(master PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/src")
+target_include_directories(master PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" 
+                        "${CMAKE_SOURCE_DIR}/src" 
+                        ${CMAKE_CURRENT_SOURCE_DIR}/master
+                        )
 
-add_executable(client src/client.cpp src/client_main.cpp src/command_line_interface.cpp ${PROTO_SRCS} ${GRPC_SRCS})
+add_executable(client 
+                src/client/client.cpp 
+                src/client/client_main.cpp 
+                src/client/command_line_interface.cpp ${PROTO_SRCS} ${GRPC_SRCS})
 target_link_libraries(client PRIVATE gRPC::grpc++ protobuf::libprotobuf utils_lib)
-target_include_directories(client PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/src")
+target_include_directories(client PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/src" ${CMAKE_CURRENT_SOURCE_DIR}/client)
 
 add_executable(main main.cpp)
-target_include_directories(main PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/src")
+target_include_directories(main PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/src" )
 
 
 
@@ -95,14 +111,14 @@ add_executable(mini_fs_unit_tests
                 tests/unit/command_line_interface_test.cpp
                 tests/unit/staging_buffer_test.cpp
                 tests/unit/wal_manager_test.cpp
-                src/master.cpp
-                src/chunkserver.cpp
-                src/namespace_manager.cpp
-                src/local_file_system.cpp
-                src/client.cpp
-                src/command_line_interface.cpp
-                src/staging_buffer.cpp
-                src/wal_manager.cpp
+                src/master/master.cpp
+                src/chunkserver/chunkserver.cpp
+                src/master/namespace_manager.cpp
+                src/fs/local_file_system.cpp
+                src/client/client.cpp
+                src/client/command_line_interface.cpp
+                src/chunkserver/staging_buffer.cpp
+                src/master/wal_manager.cpp
                 ${PROTO_SRCS} ${GRPC_SRCS}
 
     )
@@ -116,7 +132,7 @@ target_link_libraries(mini_fs_unit_tests PRIVATE
     utils_lib
     wal_lib
 )
-target_include_directories(mini_fs_unit_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
+target_include_directories(mini_fs_unit_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}" ${CMAKE_CURRENT_SOURCE_DIR}/master ${CMAKE_CURRENT_SOURCE_DIR}/client ${CMAKE_CURRENT_SOURCE_DIR}/chunkserver)
 
 # 5. 註冊測試給 CTest (CMake 內建的測試跑者)
 add_test(NAME mini_fs_unit_tests COMMAND mini_fs_unit_tests)
@@ -125,14 +141,14 @@ add_test(NAME mini_fs_unit_tests COMMAND mini_fs_unit_tests)
 add_executable(mini_fs_integration_tests
                 tests/integration/local_file_system_integration_test.cpp
                 tests/integration/master_integration_test.cpp
-                src/master.cpp
-                src/chunkserver.cpp
-                src/namespace_manager.cpp
-                src/local_file_system.cpp
-                src/client.cpp
-                src/command_line_interface.cpp
-                src/staging_buffer.cpp
-                src/wal_manager.cpp
+                src/master/master.cpp
+                src/chunkserver/chunkserver.cpp
+                src/master/namespace_manager.cpp
+                src/fs/local_file_system.cpp
+                src/client/client.cpp
+                src/client/command_line_interface.cpp
+                src/chunkserver/staging_buffer.cpp
+                src/master/wal_manager.cpp
                 ${PROTO_SRCS} ${GRPC_SRCS}
     )
 
@@ -145,18 +161,18 @@ target_link_libraries(mini_fs_integration_tests
     wal_lib
 )
 
-target_include_directories(mini_fs_integration_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}" ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(mini_fs_integration_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}" ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/master ${CMAKE_CURRENT_SOURCE_DIR}/client ${CMAKE_CURRENT_SOURCE_DIR}/chunkserver)
 add_test(NAME mini_fs_integration_tests COMMAND mini_fs_integration_tests)
 
 
 add_executable(mini_fs_system_tests 
     tests/system/mini_fs_end_to_end_test.cpp
-    src/master.cpp
-    src/namespace_manager.cpp
-    src/chunkserver.cpp
-    src/client.cpp
-    src/local_file_system.cpp
-    src/staging_buffer.cpp
+    src/master/master.cpp
+    src/master/namespace_manager.cpp
+    src/chunkserver/chunkserver.cpp
+    src/client/client.cpp
+    src/fs/local_file_system.cpp
+    src/chunkserver/staging_buffer.cpp
     ${PROTO_SRCS}
     ${GRPC_SRCS}
 )
@@ -170,5 +186,5 @@ target_link_libraries(mini_fs_system_tests
     wal_lib
 )
 
-target_include_directories(mini_fs_system_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}" ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(mini_fs_system_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}" ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/master ${CMAKE_CURRENT_SOURCE_DIR}/client ${CMAKE_CURRENT_SOURCE_DIR}/chunkserver)
 add_test(NAME mini_fs_system_tests COMMAND mini_fs_system_tests)
