@@ -51,6 +51,7 @@
 
 #include "chunkserver.h"
 #include "client.h"
+#include "client_communicator.h"
 #include "local_file_system.h"
 #include "master.h"
 #include "utils/logger.h"

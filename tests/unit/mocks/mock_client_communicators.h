@@ -2,6 +2,7 @@
 #include <gmock/gmock.h>
 #include <grpcpp/grpcpp.h>
 
+#include "i_client_communicator.h"
 #include "master.h"
 
 namespace mini_fs {
