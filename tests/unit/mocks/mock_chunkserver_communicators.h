@@ -16,16 +16,14 @@ class MockChunkServerMasterCommunicator : public ChunkServerMasterCommunicator {
 
 class MockChunkServerPeerCommunicator : public ChunkServerPeerCommunicator {
  public:
-  MOCK_METHOD(grpc::Status, ForwardData,
-              (const std::string& target_ip,
-               const mini_fs::PushDataRequest& forward_request),
-              (override));
+  MOCK_METHOD(std::unique_ptr<IPushDataStream>, OpenPushDataStream,
+              (const std::string& target_ip), (override));
+};
 
-  MOCK_METHOD(grpc::Status, PushData,
-              (grpc::ClientContext * context,
-               const mini_fs::PushDataRequest& request,
-               mini_fs::PushDataReply* reply),
-              (override));
+class MockPushDataStream : public IPushDataStream {
+ public:
+  MOCK_METHOD(bool, Write, (const mini_fs::PushDataRequest&), (override));
+  MOCK_METHOD(grpc::Status, Finish, (), (override));
 };
 
 }  // namespace mini_fs

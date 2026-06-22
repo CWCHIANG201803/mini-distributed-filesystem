@@ -108,7 +108,23 @@ class GrpcClientChunkServerCommunicator : public ClientChunkServerCommunicator {
   grpc::Status PushData(const std::string& ip, grpc::ClientContext* context,
                         const mini_fs::PushDataRequest& request,
                         mini_fs::PushDataReply* reply) override {
-    return GetOrCreateStub(ip)->PushData(context, request, reply);
+    // 1. 打開一條通往目標 ChunkServer 的水管 (Writer)
+    std::unique_ptr<grpc::ClientWriter<mini_fs::PushDataRequest>> writer(
+        GetOrCreateStub(ip)->PushData(context, reply));
+
+    // 2. 把整包 Request 塞進水管裡
+    if (!writer->Write(request)) {
+      // 如果 Write 失敗，代表網路連線中斷
+      return grpc::Status(grpc::StatusCode::UNAVAILABLE,
+                          "Stream connection broken");
+    }
+
+    // 3. 告訴 Server：我的資料傳完了！(這會讓 Server 的 reader->Read()
+    // 迴圈結束)
+    writer->WritesDone();
+
+    // 4. 等待 Server 回傳最終的 OK 或 Error
+    return writer->Finish();
   }
 
  private:

@@ -62,17 +62,50 @@ class GrpcChunkServerMasterCommunicator : public ChunkServerMasterCommunicator {
   std::unique_ptr<mini_fs::MasterService::Stub> stub_;
 };
 
+class IPushDataStream {
+ public:
+  virtual ~IPushDataStream() = default;
+
+  // 不斷寫入碎塊
+  virtual bool Write(const mini_fs::PushDataRequest& request) = 0;
+
+  // 寫完收工，並等待下一站回傳最終的 Status
+  virtual grpc::Status Finish() = 0;
+};
+
 class ChunkServerPeerCommunicator {
  public:
   virtual ~ChunkServerPeerCommunicator() = default;
 
-  // 只需要宣告我們會用到的功能！
-  virtual grpc::Status PushData(grpc::ClientContext* context,
-                                const mini_fs::PushDataRequest& request,
-                                mini_fs::PushDataReply* reply) = 0;
-  virtual grpc::Status ForwardData(
-      const std::string& target_ip,
-      const mini_fs::PushDataRequest& forward_request) = 0;
+  virtual std::unique_ptr<IPushDataStream> OpenPushDataStream(
+      const std::string& target_ip) = 0;
+};
+
+class GrpcPushDataStream : public IPushDataStream {
+ public:
+  // 建構子：在出生的瞬間，就把 gRPC 的 Writer 開起來
+  explicit GrpcPushDataStream(
+      std::unique_ptr<mini_fs::ChunkServerService::Stub> stub)
+      : stub_(std::move(stub)) {
+    // 啟動 gRPC Client-Side Streaming
+    writer_ = stub_->PushData(&context_, &reply_);
+  }
+
+  bool Write(const mini_fs::PushDataRequest& request) override {
+    return writer_->Write(request);
+  }
+
+  grpc::Status Finish() override {
+    writer_->WritesDone();     // 告訴下一站：我傳完了！
+    return writer_->Finish();  // 等待下一站回傳 OK
+  }
+
+ private:
+  // 💀 這三個物件的生命週期必須完全綁在一起！
+  grpc::ClientContext context_;
+  mini_fs::PushDataReply reply_;
+  std::unique_ptr<mini_fs::ChunkServerService::Stub> stub_;
+  std::unique_ptr<grpc::ClientWriter<mini_fs::PushDataRequest>> writer_;
 };
 
 class GrpcChunkServerPeerCommunicator : public ChunkServerPeerCommunicator {
@@ -81,24 +114,14 @@ class GrpcChunkServerPeerCommunicator : public ChunkServerPeerCommunicator {
       std::shared_ptr<grpc::Channel> channel)
       : stub_(mini_fs::ChunkServerService::NewStub(channel)) {}
 
-  grpc::Status PushData(grpc::ClientContext* context,
-                        const mini_fs::PushDataRequest& request,
-                        mini_fs::PushDataReply* reply) override {
-    // 這裡才真正呼叫底層的 gRPC Stub
-    return stub_->PushData(context, request, reply);
-  }
-
-  grpc::Status ForwardData(
-      const std::string& target_ip,
-      const mini_fs::PushDataRequest& forward_request) override {
+  std::unique_ptr<IPushDataStream> OpenPushDataStream(
+      const std::string& target_ip) override {
     auto channel =
         grpc::CreateChannel(target_ip, grpc::InsecureChannelCredentials());
     auto stub = mini_fs::ChunkServerService::NewStub(channel);
 
-    mini_fs::PushDataReply reply;
-    grpc::ClientContext context;
-
-    return stub->PushData(&context, forward_request, &reply);
+    // 把 stub 丟進我們剛剛寫好的水管封裝裡
+    return std::make_unique<GrpcPushDataStream>(std::move(stub));
   }
 
  private:
@@ -119,9 +142,14 @@ class ChunkServer : public mini_fs::ChunkServerService::Service {
   ::grpc::Status ReadChunk(::grpc::ServerContext* context,
                            const ::mini_fs::ReadChunkRequest* request,
                            ::mini_fs::ReadChunkReply* response) override;
-  ::grpc::Status PushData(::grpc::ServerContext* context,
-                          const ::mini_fs::PushDataRequest* request,
-                          ::mini_fs::PushDataReply* response) override;
+  ::grpc::Status PushData(
+      ::grpc::ServerContext* context,
+      ::grpc::ServerReader<::mini_fs::PushDataRequest>* reader,
+      ::mini_fs::PushDataReply* response) override;
+
+  ::grpc::Status PushDataInternal(
+      std::function<bool(mini_fs::PushDataRequest*)> read_next,
+      ::mini_fs::PushDataReply* response);
 
  private:
   std::unique_ptr<mini_fs::MasterService::Stub> stub_;
