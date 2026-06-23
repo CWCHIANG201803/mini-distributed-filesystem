@@ -4,6 +4,7 @@
 
 #include <memory>
 
+#include "i_push_data_stream.h"
 #include "mini_fs.grpc.pb.h"
 
 namespace mini_fs {
@@ -33,10 +34,10 @@ class ClientChunkServerCommunicator {
                                   grpc::ClientContext* context,
                                   const mini_fs::WriteChunkRequest& request,
                                   mini_fs::WriteChunkReply* reply) = 0;
-  virtual grpc::Status PushData(const std::string& chunkserver_ip,
-                                grpc::ClientContext* context,
-                                const mini_fs::PushDataRequest& request,
-                                mini_fs::PushDataReply* reply) = 0;
+  // 在 IClientChunkServerCommunicator 介面中：
+  // 刪除原本的 virtual grpc::Status PushData(...) = 0;
+  virtual std::unique_ptr<IPushDataStream> OpenPushDataStream(
+      const std::string& ip) = 0;
 
  private:
   std::unique_ptr<mini_fs::ChunkServerService::Stub> stub_;

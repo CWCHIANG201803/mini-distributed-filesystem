@@ -20,10 +20,4 @@ class MockChunkServerPeerCommunicator : public ChunkServerPeerCommunicator {
               (const std::string& target_ip), (override));
 };
 
-class MockPushDataStream : public IPushDataStream {
- public:
-  MOCK_METHOD(bool, Write, (const mini_fs::PushDataRequest&), (override));
-  MOCK_METHOD(grpc::Status, Finish, (), (override));
-};
-
 }  // namespace mini_fs

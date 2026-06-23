@@ -1,6 +1,7 @@
 #pragma once
 #include <grpcpp/grpcpp.h>
 
+#include "i_push_data_stream.h"
 #include "mini_fs.grpc.pb.h"
 
 namespace mini_fs {
@@ -36,17 +37,6 @@ class ChunkServerMasterCommunicator {
   virtual grpc::Status SendHeartbeat(grpc::ClientContext* context,
                                      const mini_fs::HeartbeatRequest& request,
                                      mini_fs::HeartbeatReply* reply) = 0;
-};
-
-class IPushDataStream {
- public:
-  virtual ~IPushDataStream() = default;
-
-  // 不斷寫入碎塊
-  virtual bool Write(const mini_fs::PushDataRequest& request) = 0;
-
-  // 寫完收工，並等待下一站回傳最終的 Status
-  virtual grpc::Status Finish() = 0;
 };
 
 class ChunkServerPeerCommunicator {

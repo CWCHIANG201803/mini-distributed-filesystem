@@ -6,6 +6,7 @@
 #include <sstream>
 
 #include "mocks/mock_client_communicators.h"
+#include "mocks/mock_push_data_stream.h"
 
 using ::testing::_;
 using ::testing::HasSubstr;
@@ -85,30 +86,30 @@ TEST_F(CommandLineInterfaceTest, CommandWrite_ValidInput) {
         return ::grpc::Status::OK;
       });
 
-  // --- 劇本 2：Data Flow (PushData) ---
-  EXPECT_CALL(*cs_ptr, PushData(_, _, _, _))
-      .Times(1)  // 🚀 線性管線下，Client 真的只會主動 Push 1 次！
-      .WillOnce([](const std::string& chunkserver_ip,
-                   grpc::ClientContext* context,
-                   const ::mini_fs::PushDataRequest& request,
-                   ::mini_fs::PushDataReply* reply) {
-        // 1. 驗證 Client 是否真的只把資料倒給第一台機器 (Head Node)
-        EXPECT_EQ(chunkserver_ip, "192.168.1.100:50052");
-
-        // 2. 驗證 Client 有沒有正確打包下游接力名單 (Ticket 的核心 AC)
-        // 扣除第一台，應該剩下 2 台 Secondary 需要接力
+  auto mock_stream = std::make_unique<mini_fs::MockPushDataStream>();
+  // 2. 預期 Client 會把切塊的資料寫入這條管線
+  EXPECT_CALL(*mock_stream, Write(_))
+      .WillOnce([](const ::mini_fs::PushDataRequest& request) {
+        // 驗證 Client 有沒有正確打包下游接力名單
         EXPECT_EQ(request.downstream_replicas_size(), 2);
         EXPECT_EQ(request.downstream_replicas(0), "192.168.3.100:50052");
         EXPECT_EQ(request.downstream_replicas(1), "192.168.4.100:50052");
 
-        // 3. 驗證控制代號與資料是否完好
+        // 驗證控制代號與資料是否完好
         EXPECT_FALSE(request.data_id().empty());
         EXPECT_EQ(request.data(), "Hello World!");
 
-        // 假裝這台 ChunkServer 成功收下，管線暢通
-        reply->set_success(true);
-        return ::grpc::Status::OK;
+        return true;  // 假裝管線暢通，寫入成功
       });
+
+  // 3. 預期 Client 傳完資料後，會乖乖呼叫 Finish() 關閉管線
+  EXPECT_CALL(*mock_stream, Finish()).WillOnce(Return(::grpc::Status::OK));
+
+  // 4. 當 Client 準備發送資料，要求打開通往 Primary
+  // 的水管時，把我們的假管線交給它！
+  EXPECT_CALL(*cs_ptr, OpenPushDataStream("192.168.1.100:50052"))
+      .Times(1)
+      .WillOnce(Return(testing::ByMove(std::move(mock_stream))));
 
   // --- 劇本 3：Control Flow (WriteChunk) ---
   // 預期只會對 Primary 下指令

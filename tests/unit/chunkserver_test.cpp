@@ -18,6 +18,7 @@ using ::testing::Return;
 using ::testing::SetArgReferee;
 
 #include "mocks/mock_chunkserver_communicators.h"
+#include "mocks/mock_push_data_stream.h"
 
 namespace mini_fs {
 // ===================================================================

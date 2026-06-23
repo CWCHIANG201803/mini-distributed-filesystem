@@ -4,6 +4,7 @@
 
 #include "mini_fs.grpc.pb.h"
 #include "network/client_communicator.h"
+#include "network/push_data_stream.h"
 
 namespace mini_fs {
 class Client {
