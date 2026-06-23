@@ -1,0 +1,49 @@
+#ifndef MINI_FS_CHUNK_SERVER_H_
+#define MINI_FS_CHUNK_SERVER_H_
+
+#include <grpcpp/grpcpp.h>
+
+#include <memory>
+
+#include "fs/file_system.h"
+#include "mini_fs.grpc.pb.h"
+#include "network/chunkserver_communicators.h"
+#include "staging_buffer.h"
+
+namespace mini_fs {
+class ChunkServer : public mini_fs::ChunkServerService::Service {
+ public:
+  ChunkServer(std::unique_ptr<ChunkServerMasterCommunicator> master_comm,
+              std::unique_ptr<ChunkServerPeerCommunicator> peer_comm,
+              const std::string& serverAddress,
+              std::shared_ptr<IFileSystem> fs);
+  void Start();
+  bool SendHeartbeatOnce();
+  ::grpc::Status WriteChunk(::grpc::ServerContext* context,
+                            const ::mini_fs::WriteChunkRequest* request,
+                            ::mini_fs::WriteChunkReply* response) override;
+  ::grpc::Status ReadChunk(::grpc::ServerContext* context,
+                           const ::mini_fs::ReadChunkRequest* request,
+                           ::mini_fs::ReadChunkReply* response) override;
+  ::grpc::Status PushData(
+      ::grpc::ServerContext* context,
+      ::grpc::ServerReader<::mini_fs::PushDataRequest>* reader,
+      ::mini_fs::PushDataReply* response) override;
+
+  ::grpc::Status PushDataInternal(
+      std::function<bool(mini_fs::PushDataRequest*)> read_next,
+      ::mini_fs::PushDataReply* response);
+
+ private:
+  std::unique_ptr<mini_fs::MasterService::Stub> stub_;
+  std::atomic<bool> is_running_{true};
+  std::string serverAddress_;
+  std::shared_ptr<IFileSystem> fs_;
+  std::unique_ptr<ChunkServerMasterCommunicator> master_comm_;
+  StagingBuffer stag_buffer_;
+  std::unique_ptr<ChunkServerPeerCommunicator> peer_comm_;
+};
+
+}  // namespace mini_fs
+
+#endif

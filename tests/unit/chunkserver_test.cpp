@@ -1,4 +1,4 @@
-#include "chunkserver.h"
+#include "chunkserver/chunkserver.h"
 
 #include <gmock/gmock.h>
 #include <grpcpp/grpcpp.h>
@@ -7,8 +7,8 @@
 #include <filesystem>
 #include <fstream>
 
-#include "chunkserver.h"
-#include "file_system.h"
+#include "chunkserver/chunkserver.h"
+#include "fs/file_system.h"
 #include "utils/constants.h"
 #include "utils/logger.h"
 
@@ -18,6 +18,7 @@ using ::testing::Return;
 using ::testing::SetArgReferee;
 
 #include "mocks/mock_chunkserver_communicators.h"
+#include "mocks/mock_push_data_stream.h"
 
 namespace mini_fs {
 // ===================================================================
@@ -32,11 +33,16 @@ class ChunkServerTest : public ::testing::Test {
     Logger::enable_info = false;
     Logger::enable_error = false;
     auto mock_comm = std::make_unique<MockChunkServerMasterCommunicator>();
+    auto mock_cs_peer_comm =
+        std::make_unique<MockChunkServerPeerCommunicator>();
     mock_master_comm_ = mock_comm.get();
+    mock_peer_comm_ = mock_cs_peer_comm.get();
     chunk_server_ = std::make_unique<mini_fs::ChunkServer>(
-        std::move(mock_comm), "127.0.0.1:50051", nullptr);
+        std::move(mock_comm), std::move(mock_cs_peer_comm), "127.0.0.1:50051",
+        nullptr);
   }
   MockChunkServerMasterCommunicator* mock_master_comm_;
+  MockChunkServerPeerCommunicator* mock_peer_comm_;
 };
 
 TEST_F(ChunkServerTest, SendHeartbeatSuccessfully) {
@@ -70,12 +76,21 @@ TEST_F(ChunkServerTest, PushData_IncompleteRequest_ReturnsInvalidArgument) {
   mini_fs::PushDataRequest req;
   // 故意什麼都不設定，或只設定一半
   req.set_chunk_handle("ch-123");
-  // 故意漏掉 data_id
 
   mini_fs::PushDataReply rep;
-  ::grpc::ServerContext context;
 
-  ::grpc::Status status = chunk_server_->PushData(&context, &req, &rep);
+  // 🌟 模擬串流：只讀一次，回傳這包壞掉的 req
+  bool has_read = false;
+  auto mock_reader = [&](mini_fs::PushDataRequest* out_req) {
+    if (!has_read) {
+      *out_req = req;
+      has_read = true;
+      return true;
+    }
+    return false;
+  };
+
+  ::grpc::Status status = chunk_server_->PushDataInternal(mock_reader, &rep);
 
   EXPECT_FALSE(status.ok());
   EXPECT_EQ(status.error_code(), ::grpc::StatusCode::INVALID_ARGUMENT);
@@ -93,9 +108,19 @@ TEST_F(ChunkServerTest, PushData_OversizedData_ReturnsOutOfRange) {
   req.set_data(std::string(kChunkSize + 1, 'X'));
 
   mini_fs::PushDataReply rep;
-  ::grpc::ServerContext context;
 
-  ::grpc::Status status = chunk_server_->PushData(&context, &req, &rep);
+  // 🌟 模擬串流
+  bool has_read = false;
+  auto mock_reader = [&](mini_fs::PushDataRequest* out_req) {
+    if (!has_read) {
+      *out_req = req;
+      has_read = true;
+      return true;
+    }
+    return false;
+  };
+
+  ::grpc::Status status = chunk_server_->PushDataInternal(mock_reader, &rep);
 
   EXPECT_FALSE(status.ok());
   EXPECT_EQ(status.error_code(), ::grpc::StatusCode::OUT_OF_RANGE);
@@ -136,6 +161,94 @@ TEST_F(ChunkServerTest, SendHeartbeatOnce_FailsWhenMasterDown) {
   EXPECT_FALSE(success);
 }
 
+// 🌟 測試：流水線成功轉發，且正確執行 Pop Front 剔除自己
+TEST_F(ChunkServerTest,
+       PushData_ForwardsToNextReplica_WhenDownstreamIsNotEmpty) {
+  // [Arrange] 準備一包帶有 2 個下游的資料
+  mini_fs::PushDataRequest req;
+  req.set_chunk_handle("ch-pipeline-1");
+  req.set_data_id("data-id-999");
+  req.set_data("Linear Pipeline Data!");
+  // 假設名單上有 B 跟 C
+  req.add_downstream_replicas("192.168.1.102:50051");  // B (Next)
+  req.add_downstream_replicas("192.168.1.103:50051");  // C (Next-Next)
+
+  mini_fs::PushDataReply rep;
+
+  // 🌟 模擬串流
+  bool has_read = false;
+  auto mock_reader = [&](mini_fs::PushDataRequest* out_req) {
+    if (!has_read) {
+      *out_req = req;
+      has_read = true;
+      return true;
+    }
+    return false;
+  };
+
+  // 攔截 OpenPushDataStream，檢查轉發出去的封包對不對！
+  auto mock_stream = std::make_unique<MockPushDataStream>();
+  EXPECT_CALL(*mock_stream, Write(_))
+      .WillOnce([](const mini_fs::PushDataRequest& fwd_req) {
+        // 核心斷言：檢查 B 拿到的名單是不是只剩下 C (長度為 1)
+        EXPECT_EQ(fwd_req.downstream_replicas_size(), 1);
+        EXPECT_EQ(fwd_req.downstream_replicas(0), "192.168.1.103:50051");
+        // 資料是否完好無損
+        EXPECT_EQ(fwd_req.data(), "Linear Pipeline Data!");
+        return true;
+      });
+  EXPECT_CALL(*mock_stream, Finish()).WillOnce(Return(::grpc::Status::OK));
+
+  EXPECT_CALL(*mock_peer_comm_, OpenPushDataStream("192.168.1.102:50051"))
+      .WillOnce(Return(testing::ByMove(std::move(mock_stream))));
+
+  // [Act]
+  ::grpc::Status status = chunk_server_->PushDataInternal(mock_reader, &rep);
+
+  // [Assert]
+  EXPECT_TRUE(status.ok());
+  EXPECT_TRUE(rep.success());
+}
+
+TEST_F(ChunkServerTest, PushData_ReturnsError_WhenForwardingFails) {
+  // [Arrange]
+  mini_fs::PushDataRequest req;
+  req.set_chunk_handle("ch-pipeline-2");
+  req.set_data_id("data-id-888");
+  req.set_data("Data to drop");
+  req.add_downstream_replicas("192.168.1.102:50051");  // B (Next)
+
+  mini_fs::PushDataReply rep;
+
+  bool has_read = false;
+  auto mock_reader = [&](mini_fs::PushDataRequest* out_req) {
+    if (!has_read) {
+      *out_req = req;
+      has_read = true;
+      return true;
+    }
+    return false;
+  };
+
+  // 模擬 B 機器掛掉了，連線回傳 UNAVAILABLE
+  auto mock_stream = std::make_unique<MockPushDataStream>();
+  EXPECT_CALL(*mock_stream, Write(_)).WillOnce(Return(true));
+  EXPECT_CALL(*mock_stream, Finish())
+      .WillOnce(Return(::grpc::Status(::grpc::StatusCode::UNAVAILABLE,
+                                      "Next replica is dead")));
+
+  EXPECT_CALL(*mock_peer_comm_, OpenPushDataStream("192.168.1.102:50051"))
+      .WillOnce(Return(testing::ByMove(std::move(mock_stream))));
+
+  // [Act]
+  ::grpc::Status status = chunk_server_->PushDataInternal(mock_reader, &rep);
+
+  // [Assert] 驗證自己 (A) 也會對上游回傳相同的錯誤
+  EXPECT_FALSE(status.ok());
+  EXPECT_EQ(status.error_code(), ::grpc::StatusCode::UNAVAILABLE);
+  EXPECT_EQ(status.error_message(), "Next replica is dead");
+}
+
 // ========= ChunkServerTest End =========
 
 // 1. 製造假硬碟 (MockFileSystem)
@@ -163,6 +276,7 @@ class ChunkServerWriteTest : public ::testing::Test {
     // 把假硬碟注入給 ChunkServer！完全不碰真實硬碟！
     chunk_server_ = std::make_unique<ChunkServer>(
         std::make_unique<MockChunkServerMasterCommunicator>(),
+        std::make_unique<MockChunkServerPeerCommunicator>(),
         "192.168.1.100:50051", mock_fs_);
   }
 };
@@ -177,15 +291,24 @@ TEST_F(ChunkServerWriteTest, WriteNewChunkSuccessfully) {
       .WillOnce(testing::Return(true));  // 假裝寫入成功
 
   // stage 1: data flow
-  ::grpc::ServerContext push_context;
   mini_fs::PushDataRequest push_req;
   push_req.set_chunk_handle("chunk-1001");
   push_req.set_data_id("test-uuid-999");  // 發一張號碼牌
   push_req.set_data(write_string);
   mini_fs::PushDataReply push_rep;
 
+  bool has_read = false;
+  auto mock_reader = [&](mini_fs::PushDataRequest* out_req) {
+    if (!has_read) {
+      *out_req = push_req;
+      has_read = true;
+      return true;
+    }
+    return false;
+  };
+
   // 先打 PushData 讓 Server 把資料存進 StagingBuffer
-  chunk_server_->PushData(&push_context, &push_req, &push_rep);
+  chunk_server_->PushDataInternal(mock_reader, &push_rep);
   EXPECT_TRUE(push_rep.success());
 
   // stage 2 : write data to replica
@@ -214,6 +337,7 @@ class ChunkServerReadTest : public ::testing::Test {
     mock_fs_ = std::make_shared<MockFileSystem>();
     chunk_server_ = std::make_unique<ChunkServer>(
         std::make_unique<MockChunkServerMasterCommunicator>(),
+        std::make_unique<MockChunkServerPeerCommunicator>(),
         "192.168.1.100:50051", mock_fs_);
   }
 };

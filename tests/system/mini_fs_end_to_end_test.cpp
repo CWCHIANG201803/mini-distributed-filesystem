@@ -49,10 +49,11 @@
 #include <thread>
 #include <vector>
 
-#include "chunkserver.h"
-#include "client.h"
-#include "local_file_system.h"
-#include "master.h"
+#include "chunkserver/chunkserver.h"
+#include "client/client.h"
+#include "fs/local_file_system.h"
+#include "master/master.h"
+#include "network/client_communicator.h"
 #include "utils/logger.h"
 
 namespace mini_fs {
@@ -97,7 +98,8 @@ class MiniFSEndToEndTest : public ::testing::Test {
       auto real_fs = std::make_shared<LocalFileSystem>();
 
       auto cs_service = std::make_unique<ChunkServer>(
-          std::make_unique<GrpcChunkServerMasterCommunicator>(channel), address,
+          std::make_unique<GrpcChunkServerMasterCommunicator>(channel),
+          std::make_unique<GrpcChunkServerPeerCommunicator>(channel), address,
           real_fs);
 
       grpc::ServerBuilder cs_builder;

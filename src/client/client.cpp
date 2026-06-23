@@ -133,34 +133,74 @@ bool Client::FetchDataFromChunkServer(const std::string& chunkserver_ip,
   return true;
 }
 
-bool Client::InternalPushData(const std::string& ip,
-                              const std::string& chunk_handle,
-                              const std::string& data_id,
-                              const std::string& data) {
-  ::grpc::ClientContext context;
-  mini_fs::PushDataRequest req;
-  req.set_chunk_handle(chunk_handle);
-  req.set_data_id(data_id);
-  req.set_data(data);
+bool Client::InternalPushData(
+    const std::string& ip, const std::string& chunk_handle,
+    const std::string& data_id, const std::string& data,
+    const std::vector<std::string>& downstream_replicas) {  // 👈 接收名單
 
-  mini_fs::PushDataReply rep;
-  ::grpc::Status status = cs_comm_->PushData(ip, &context, req, &rep);
+  auto stream = cs_comm_->OpenPushDataStream(ip);
+  if (!stream) {
+    LOG_ERROR("[Client] Failed to open pipeline stream to " << ip);
+    return false;
+  }
+
+  // 2. 設定每次切塊的大小 (Phase 1 先設定為 1MB = 1024 * 1024 bytes)
+  const size_t kSliceSize = 1024 * 1024;
+  size_t total_sent = 0;
+  size_t data_size = data.size();
+
+  LOG_INFO("[Client] Start streaming data to pipeline. Total size: "
+           << data_size << " bytes");
+  // 3. 開始源源不絕地切塊寫入
+  // =========================================================================
+  // Edge Case: Writing an empty file (data_size == 0)
+  // We must enter the loop at least once even if there is no payload.
+  // This ensures we send a "metadata-only" request (containing the data_id
+  // and downstream_replicas) to establish the pipeline and initialize the
+  // StagingBuffer on all chunkservers. Without this, the pipeline breaks,
+  // and the subsequent WriteChunk command will fail due to missing data_id.
+  // =========================================================================
+  while (total_sent < data_size || data_size == 0) {
+    size_t current_slice_size = std::min(kSliceSize, data_size - total_sent);
+
+    mini_fs::PushDataRequest req;
+    req.set_chunk_handle(chunk_handle);
+    req.set_data_id(data_id);
+
+    // 🔪 擷取 1MB 的小碎塊
+    if (data_size > 0) {
+      req.set_data(data.substr(total_sent, current_slice_size));
+    }
+
+    // 附上下游接力名單 (雖然每包都帶名單有點冗餘，但在目前的設計中最安全簡單)
+    for (const std::string& next_ip : downstream_replicas) {
+      req.add_downstream_replicas(next_ip);
+    }
+
+    // 把這 1MB 沖進水管！
+    if (!stream->Write(req)) {
+      LOG_ERROR("[Client] Pipeline broken during transmission at byte "
+                << total_sent);
+      return false;
+    }
+
+    total_sent += current_slice_size;
+
+    // 處理 0 byte 檔案的邊界條件
+    if (data_size == 0) break;
+  }
+
+  // 4. 關閉水管，並等待管線最後一站的回報
+  grpc::Status status = stream->Finish();
 
   if (!status.ok()) {
-    LOG_ERROR("[Client] RPC network communication failed! Error code: "
-              << status.error_code() << ", msg: " << status.error_message());
+    LOG_ERROR("[Client] Pipeline transmission failed! Error: "
+              << status.error_message());
     return false;
   }
 
-  if (!rep.success()) {
-    LOG_ERROR("[Client] chunk server refuses writing data");
-    return false;
-  }
-
-  LOG_INFO(
-      "[Client] Pushing data to the target is successful. The bytes of data "
-      << rep.bytes_written());
-
+  LOG_INFO("[Client] Successfully streamed " << total_sent
+                                             << " bytes through the pipeline!");
   return true;
 }
 
@@ -228,33 +268,34 @@ bool Client::InternalSendWriteCommand(
 
   // Data flow
   std::string data_id = mini_fs::utils::GenerateDataID();
+
   std::vector<std::string> all_replicas{primary_ip};
   all_replicas.insert(all_replicas.begin() + 1, secondary_ips.begin(),
                       secondary_ips.end());
 
-  // currently, we send out writing request in star shape, but
-  // in the future, pipeline will be introduced for push data
-  std::vector<std::future<bool>> push_results;
-  for (const std::string& ip : all_replicas) {
-    push_results.push_back(std::async(
-        std::launch::async, [this, ip, chunk_handle, data_id, &data]() {
-          return this->InternalPushData(ip, chunk_handle, data_id, data);
-        }));
-  }
+  // 1. 決定第一站與下游名單
+  // (Ticket 裡的 Network Distance Sorting 先以陣列順序作為基礎實作)
+  std::string first_target = all_replicas[0];
+  std::vector<std::string> downstream(all_replicas.begin() + 1,
+                                      all_replicas.end());
 
-  // 4. 等待所有人回傳結果 (Wait & Check)
-  bool all_success = true;
-  for (auto& fut : push_results) {
-    if (!fut.get()) {  // 這裡會 Block 直到該 RPC 結束
-      all_success = false;
-    }
-  }
+  LOG_INFO("[Client] Initiating Linear Pipeline. Head Node: "
+           << first_target << ", Pipeline length: " << all_replicas.size());
 
-  if (!all_success) {
-    return ::grpc::Status(::grpc::StatusCode::UNAVAILABLE,
-                          "Some replicas failed to receive data");
-  }
+  // 2. Client 不再需要多執行緒廣播！只要對第一站發起一次呼叫即可！
+  bool push_success =
+      InternalPushData(first_target, chunk_handle, data_id, data, downstream);
 
+  // 3. 檢查流水線是否全線貫通
+  if (!push_success) {
+    return ::grpc::Status(
+        ::grpc::StatusCode::UNAVAILABLE,
+        "Pipeline data push failed. A node in the chain might be dead.");
+  }
+  LOG_INFO("[Client] start InternalSendWriteCommand");
+  // ==========================================
+  // 🎮 Control Flow: Send Write Command
+  // ==========================================
   if (!InternalSendWriteCommand(primary_ip, chunk_handle, data_id,
                                 offset_in_chunk, secondary_ips)) {
     return ::grpc::Status(::grpc::StatusCode::UNAVAILABLE,

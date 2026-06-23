@@ -1,4 +1,4 @@
-#include "command_line_interface.h"
+#include "client/command_line_interface.h"
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -6,6 +6,7 @@
 #include <sstream>
 
 #include "mocks/mock_client_communicators.h"
+#include "mocks/mock_push_data_stream.h"
 
 using ::testing::_;
 using ::testing::HasSubstr;
@@ -85,18 +86,30 @@ TEST_F(CommandLineInterfaceTest, CommandWrite_ValidInput) {
         return ::grpc::Status::OK;
       });
 
-  // --- 劇本 2：Data Flow (PushData) ---
-  // 預期會對 Primary + 2 個 Secondary 同時發送，總共 3 次
-  EXPECT_CALL(*cs_ptr, PushData(_, _, _, _))
-      .Times(3)
-      .WillRepeatedly([](const std::string& ip, ::grpc::ClientContext*,
-                         const ::mini_fs::PushDataRequest& req,
-                         ::mini_fs::PushDataReply* response) {
-        EXPECT_EQ(req.data(), "Hello World!");  // 驗證資料確實送到了暫存區
-        response->set_success(true);
-        response->set_bytes_written(req.data().length());
-        return ::grpc::Status::OK;
+  auto mock_stream = std::make_unique<mini_fs::MockPushDataStream>();
+  // 2. 預期 Client 會把切塊的資料寫入這條管線
+  EXPECT_CALL(*mock_stream, Write(_))
+      .WillOnce([](const ::mini_fs::PushDataRequest& request) {
+        // 驗證 Client 有沒有正確打包下游接力名單
+        EXPECT_EQ(request.downstream_replicas_size(), 2);
+        EXPECT_EQ(request.downstream_replicas(0), "192.168.3.100:50052");
+        EXPECT_EQ(request.downstream_replicas(1), "192.168.4.100:50052");
+
+        // 驗證控制代號與資料是否完好
+        EXPECT_FALSE(request.data_id().empty());
+        EXPECT_EQ(request.data(), "Hello World!");
+
+        return true;  // 假裝管線暢通，寫入成功
       });
+
+  // 3. 預期 Client 傳完資料後，會乖乖呼叫 Finish() 關閉管線
+  EXPECT_CALL(*mock_stream, Finish()).WillOnce(Return(::grpc::Status::OK));
+
+  // 4. 當 Client 準備發送資料，要求打開通往 Primary
+  // 的水管時，把我們的假管線交給它！
+  EXPECT_CALL(*cs_ptr, OpenPushDataStream("192.168.1.100:50052"))
+      .Times(1)
+      .WillOnce(Return(testing::ByMove(std::move(mock_stream))));
 
   // --- 劇本 3：Control Flow (WriteChunk) ---
   // 預期只會對 Primary 下指令

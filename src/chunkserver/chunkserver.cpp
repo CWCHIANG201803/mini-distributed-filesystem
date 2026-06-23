@@ -8,8 +8,10 @@ using namespace mini_fs;
 
 ChunkServer::ChunkServer(
     std::unique_ptr<ChunkServerMasterCommunicator> master_comm,
+    std::unique_ptr<ChunkServerPeerCommunicator> peer_comm,
     const std::string& serverAddress, std::shared_ptr<IFileSystem> fs)
     : master_comm_(std::move(master_comm)),
+      peer_comm_(std::move(peer_comm)),
       serverAddress_(serverAddress),
       fs_(fs) {
   LOG_INFO("[ChunkServer] Init the chunk server " << serverAddress_);
@@ -84,31 +86,79 @@ void ChunkServer::Start() {
   return ::grpc::Status::OK;
 }
 
-::grpc::Status mini_fs::ChunkServer::PushData(
-    ::grpc::ServerContext* context, const ::mini_fs::PushDataRequest* request,
+::grpc::Status ChunkServer::PushData(
+    ::grpc::ServerContext* context,
+    ::grpc::ServerReader<::mini_fs::PushDataRequest>* reader,
     ::mini_fs::PushDataReply* response) {
-  if (request->chunk_handle().empty() || request->data_id().empty()) {
-    response->set_success(false);
-    return ::grpc::Status(::grpc::StatusCode::INVALID_ARGUMENT,
-                          "The request input is incomplete");
+  // 🌟 將 gRPC 的 Reader 操作，包裝成 C++ 的 Lambda 函數
+  auto read_func = [reader](mini_fs::PushDataRequest* req) {
+    return reader->Read(req);
+  };
+
+  // 轉交給 Testable 的核心邏輯
+  return PushDataInternal(read_func, response);
+}
+
+::grpc::Status ChunkServer::PushDataInternal(
+    std::function<bool(mini_fs::PushDataRequest*)> read_next,
+    ::mini_fs::PushDataReply* response) {
+  mini_fs::PushDataRequest request;
+  size_t total_bytes = 0;
+  std::unique_ptr<IPushDataStream> downstream_pipe = nullptr;
+
+  // 🌟 呼叫注入進來的讀取函數 (取代了原本的 reader->Read)
+  while (read_next(&request)) {
+    if (request.chunk_handle().empty() || request.data_id().empty()) {
+      response->set_success(false);
+      return ::grpc::Status(::grpc::StatusCode::INVALID_ARGUMENT,
+                            "The request input is incomplete");
+    }
+
+    if (request.data().size() > kChunkSize) {
+      LOG_ERROR("[ChunkServer] Client tried to push oversized data.");
+      response->set_success(false);
+      return ::grpc::Status(::grpc::StatusCode::OUT_OF_RANGE,
+                            "Data size exceeds maximum allowed size.");
+    }
+
+    stag_buffer_.Put(request.data_id(), request.data());
+    total_bytes += request.data().size();
+
+    if (request.downstream_replicas_size() > 0) {
+      if (!downstream_pipe) {
+        std::string next_target = request.downstream_replicas(0);
+        downstream_pipe = peer_comm_->OpenPushDataStream(next_target);
+        LOG_INFO("[ChunkServer] Opened pipeline stream to " << next_target);
+      }
+
+      mini_fs::PushDataRequest forward_request;
+      forward_request.set_chunk_handle(request.chunk_handle());
+      forward_request.set_data_id(request.data_id());
+      forward_request.set_data(request.data());
+
+      for (int i = 1; i < request.downstream_replicas_size(); ++i) {
+        forward_request.add_downstream_replicas(request.downstream_replicas(i));
+      }
+
+      if (!downstream_pipe->Write(forward_request)) {
+        LOG_ERROR("[ChunkServer] Failed to write to downstream pipe!");
+        return ::grpc::Status(::grpc::StatusCode::UNAVAILABLE,
+                              "Pipeline broken");
+      }
+    }
   }
 
-  // To defend very large data!
-  if (request->data().size() > kChunkSize) {
-    LOG_ERROR("[ChunkServer] Client tried to push oversized data: "
-              << request->data().size() << " bytes.");
-    response->set_success(false);
-    return ::grpc::Status(::grpc::StatusCode::OUT_OF_RANGE,
-                          "Data size exceeds maximum allowed size.");
+  // 當上一站傳完時，我們也關閉通往下一站的水管
+  if (downstream_pipe) {
+    grpc::Status status = downstream_pipe->Finish();
+    if (!status.ok()) {
+      return status;
+    }
   }
-  // the data structure itself has unique lock, there is no need to lock again.
-  stag_buffer_.Put(request->data_id(), request->data());
 
-  // keep track of data stream
-  LOG_INFO("[ChunkServer] Successfully staged data. [ID: "
-           << request->data_id() << "] [Chunk: " << request->chunk_handle()
-           << "] [Size: " << request->data().size() << " bytes]");
-  response->set_bytes_written(request->data().size());
   response->set_success(true);
+  response->set_bytes_written(total_bytes);
+
+  LOG_INFO("[ChunkServer] Successfully processed PushData Stream!");
   return ::grpc::Status::OK;
 }

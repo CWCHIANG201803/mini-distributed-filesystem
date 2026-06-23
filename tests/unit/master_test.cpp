@@ -1,9 +1,9 @@
-#include "master.h"
+#include "master/master.h"
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
-#include "iwal_manager.h"
+#include "master/iwal_manager.h"
 #include "utils/logger.h"
 
 /*

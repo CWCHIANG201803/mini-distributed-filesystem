@@ -2,7 +2,7 @@
 #include <gmock/gmock.h>
 #include <grpcpp/grpcpp.h>
 
-#include "chunkserver.h"
+#include "network/i_chunkserver_communicators.h"
 
 namespace mini_fs {
 class MockChunkServerMasterCommunicator : public ChunkServerMasterCommunicator {
@@ -13,4 +13,11 @@ class MockChunkServerMasterCommunicator : public ChunkServerMasterCommunicator {
                mini_fs::HeartbeatReply*),
               (override));
 };
+
+class MockChunkServerPeerCommunicator : public ChunkServerPeerCommunicator {
+ public:
+  MOCK_METHOD(std::unique_ptr<IPushDataStream>, OpenPushDataStream,
+              (const std::string& target_ip), (override));
+};
+
 }  // namespace mini_fs
