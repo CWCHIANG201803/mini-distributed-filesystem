@@ -1,9 +1,10 @@
 cmake_minimum_required(VERSION 3.19)
 project(Mini_FS LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
 
 option(ENABLE_COVERAGE "Enable coverage reporting" OFF)
 
@@ -13,6 +14,22 @@ if(ENABLE_COVERAGE)
         add_compile_options(--coverage -O0)
         add_link_options(--coverage)
     endif()
+endif()
+
+
+set(ENABLE_SANITIZER "" CACHE STRING "Enable compiler sanitizer (address or thread)")
+if(ENABLE_SANITIZER STREQUAL "address")
+    message(STATUS "🛡️ ASan (AddressSanitizer) is ENABLED")
+    # Captures pristine memory crash call-stacks
+    add_compile_options(-fsanitize=address -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address)
+elseif(ENABLE_SANITIZER STREQUAL "thread")
+    message(STATUS "🧵 TSan (ThreadSanitizer) is ENABLED")
+    # Instruments memory accesses to pinpoint data races
+    add_compile_options(-fsanitize=thread)
+    add_link_options(-fsanitize=thread)
+elseif(ENABLE_SANITIZER)
+    message(FATAL_ERROR "Unsupported sanitizer: ${ENABLE_SANITIZER}. Use 'address' or 'thread'.")
 endif()
 
 find_package(Crc32c CONFIG REQUIRED)
