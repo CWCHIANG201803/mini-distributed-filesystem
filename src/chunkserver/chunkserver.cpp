@@ -35,11 +35,28 @@ bool ChunkServer::SendHeartbeatOnce() {
 void ChunkServer::Start() {
   LOG_INFO("[ChunkServer] the server " << serverAddress_
                                        << " run start to send heartbeat msg!");
-  while (is_running_) {
+  // 使用 Lambda 代理以突破 private 權限限制
+  heartbeat_thread_ =
+      std::jthread([this](std::stop_token st) { HeartbeatLoop(st); });
+}
+
+void ChunkServer::HeartbeatLoop(std::stop_token stop_token) {
+  while (!stop_token.stop_requested()) {
     SendHeartbeatOnce();
-    std::this_thread::sleep_for(std::chrono::seconds(5));
+
+    std::unique_lock<std::mutex> lock(heartbeat_mutex_);
+    // 可中斷的 5 秒休眠
+    bool stopped = cv_heartbeat_.wait_for(
+        lock, stop_token, std::chrono::seconds(5),
+        [&stop_token]() { return stop_token.stop_requested(); });
+
+    if (stopped) {
+      break;
+    }
   }
 }
+
+void ChunkServer::Stop() { heartbeat_thread_.request_stop(); }
 
 ::grpc::Status ChunkServer::WriteChunk(
     ::grpc::ServerContext* context, const ::mini_fs::WriteChunkRequest* request,
@@ -162,10 +179,6 @@ void ChunkServer::Start() {
 
   LOG_INFO("[ChunkServer] Successfully processed PushData Stream!");
   return ::grpc::Status::OK;
-}
-
-void ChunkServer::Stop() {
-  is_running_.store(false, std::memory_order_release);
 }
 
 }  // namespace mini_fs

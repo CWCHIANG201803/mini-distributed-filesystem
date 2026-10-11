@@ -69,7 +69,6 @@ class MiniFSEndToEndTest : public ::testing::Test {
 
   std::vector<std::unique_ptr<ChunkServer>> chunk_services_;
   std::vector<std::unique_ptr<grpc::Server>> chunk_servers_;
-  std::vector<std::thread> heartbeat_threads_;
   std::string master_wal_path_;
 
   void SetUp() override {
@@ -109,9 +108,8 @@ class MiniFSEndToEndTest : public ::testing::Test {
       chunk_servers_.push_back(cs_builder.BuildAndStart());
       LOG_INFO("[System] ChunkServer listening on " << address);
 
-      // Start Heartbeat in the background
-      heartbeat_threads_.emplace_back(
-          [cs = cs_service.get()]() { cs->Start(); });
+      cs_service->Start();
+
       chunk_services_.push_back(std::move(cs_service));
     }
 
@@ -133,14 +131,6 @@ class MiniFSEndToEndTest : public ::testing::Test {
 
     for (auto& cs : chunk_services_) {
       cs->Stop();
-    }
-
-    // Detach threads (because our Start() is an infinite loop, let the OS
-    // reclaim it directly)
-    for (auto& t : heartbeat_threads_) {
-      if (t.joinable()) {
-        t.join();
-      }
     }
   }
 };

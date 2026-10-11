@@ -3,7 +3,10 @@
 
 #include <grpcpp/grpcpp.h>
 
+#include <condition_variable>
 #include <memory>
+#include <stop_token>
+#include <thread>
 
 #include "fs/file_system.h"
 #include "mini_fs.grpc.pb.h"
@@ -17,8 +20,10 @@ class ChunkServer : public mini_fs::ChunkServerService::Service {
               std::unique_ptr<ChunkServerPeerCommunicator> peer_comm,
               const std::string& serverAddress,
               std::shared_ptr<IFileSystem> fs);
+  ~ChunkServer() = default;  // RAII 自動接管
   void Start();
   bool SendHeartbeatOnce();
+  void Stop();
   ::grpc::Status WriteChunk(::grpc::ServerContext* context,
                             const ::mini_fs::WriteChunkRequest* request,
                             ::mini_fs::WriteChunkReply* response) override;
@@ -33,9 +38,9 @@ class ChunkServer : public mini_fs::ChunkServerService::Service {
   ::grpc::Status PushDataInternal(
       std::function<bool(mini_fs::PushDataRequest*)> read_next,
       ::mini_fs::PushDataReply* response);
-  void Stop();
 
  private:
+  void HeartbeatLoop(std::stop_token stop_token);
   std::unique_ptr<mini_fs::MasterService::Stub> stub_;
   std::atomic<bool> is_running_{true};
   std::string serverAddress_;
@@ -43,6 +48,10 @@ class ChunkServer : public mini_fs::ChunkServerService::Service {
   std::unique_ptr<ChunkServerMasterCommunicator> master_comm_;
   StagingBuffer stag_buffer_;
   std::unique_ptr<ChunkServerPeerCommunicator> peer_comm_;
+
+  std::condition_variable_any cv_heartbeat_;
+  mutable std::mutex heartbeat_mutex_;
+  std::jthread heartbeat_thread_;
 };
 
 }  // namespace mini_fs
