@@ -28,6 +28,25 @@ elseif(ENABLE_SANITIZER STREQUAL "thread")
     # Instruments memory accesses to pinpoint data races
     add_compile_options(-fsanitize=thread)
     add_link_options(-fsanitize=thread)
+
+    set(TSAN_SUPPRESSIONS_FILE "${CMAKE_BINARY_DIR}/tsan_suppressions.txt")
+    file(WRITE "${TSAN_SUPPRESSIONS_FILE}"
+        "# TSan Suppressions for Third-Party Libraries (gRPC / Abseil)\n"
+        "race:grpc_core::\n"
+        "race:grpc_event_engine::\n"
+        "race:absl::\n"
+        "race:grpc::\n"
+        "race:grpc_\n"
+        "race:ares_\n"
+        "thread:grpcpp_sync_ser\n"
+        "thread:event_engine\n"
+    )
+
+    if(TARGET mini_fs_system_tests)
+        set_tests_properties(mini_fs_system_tests PROPERTIES
+            ENVIRONMENT "TSAN_OPTIONS=suppressions=${TSAN_SUPPRESSIONS_FILE}"
+        )
+    endif()
 elseif(ENABLE_SANITIZER)
     message(FATAL_ERROR "Unsupported sanitizer: ${ENABLE_SANITIZER}. Use 'address' or 'thread'.")
 endif()
