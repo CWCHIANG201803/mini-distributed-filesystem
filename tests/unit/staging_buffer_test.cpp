@@ -86,7 +86,7 @@ TEST_F(StagingBufferTest, CleanupExpiredData_WithKeptItems) {
 TEST_F(StagingBufferTest, ConcurrentAccessWithoutCrashing) {
   int num_threads = 50;
   int ops_per_thread = 100;
-  std::vector<std::thread> workers;
+  std::vector<std::jthread> workers;
 
   // 啟動 50 個執行緒，同時對 Buffer 進行狂轟濫炸的讀寫刪
   for (int i = 0; i < num_threads; ++i) {
@@ -104,11 +104,6 @@ TEST_F(StagingBufferTest, ConcurrentAccessWithoutCrashing) {
         }
       }
     });
-  }
-
-  // 等待所有執行緒收工
-  for (auto& t : workers) {
-    t.join();
   }
 
   // 如果這一步能走到，代表 shared_mutex 成功擋下了 Race Condition，沒有引發

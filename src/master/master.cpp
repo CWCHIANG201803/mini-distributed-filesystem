@@ -44,7 +44,8 @@ Master::Master(std::unique_ptr<IWALManager> wal_manager,
   }
 
   if (run_background_threads_) {
-    sweeper_thread_ = std::thread(&Master::SweeperLoop, this);
+    sweeper_thread_ =
+        std::jthread([this](std::stop_token st) { SweeperLoop(st); });
     LOG_INFO("[Master] Background sweeper thread started.");
   }
 }
@@ -53,16 +54,17 @@ mini_fs::Master::Master(const std::string& wal_path,
                         bool run_background_threads)
     : Master(std::make_unique<WALManager>(wal_path), run_background_threads) {}
 
-Master::~Master() {
-  is_running_ = false;
-  if (sweeper_thread_.joinable()) {
-    sweeper_thread_.join();
-  }
-}
+void Master::SweeperLoop(std::stop_token stop_token) {
+  while (!stop_token.stop_requested()) {
+    std::unique_lock<std::mutex> lock(sweeper_mutex_);
+    bool stopped = cv_sweeper_.wait_for(
+        lock, stop_token, std::chrono::seconds(2),
+        [&stop_token]() { return stop_token.stop_requested(); });
+    if (stopped) {
+      break;
+    }
 
-void Master::SweeperLoop() {
-  while (is_running_) {
-    std::this_thread::sleep_for(std::chrono::seconds(2));
+    lock.unlock();
     SweepOnce();
   }
 }

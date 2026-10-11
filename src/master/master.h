@@ -5,7 +5,10 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <memory>
 #include <shared_mutex>
+#include <stop_token>
 #include <thread>
 #include <unordered_map>
 
@@ -80,7 +83,7 @@ class Master : public mini_fs::MasterService::Service {
          bool run_background_threads = true);
   Master(const std::string& wal_path = "/tmp/mini_fs_master.log",
          bool run_background_threads = true);
-  ~Master();
+  ~Master() = default;
   ::grpc::Status SendHeartbeat(::grpc::ServerContext* context,
                                const ::mini_fs::HeartbeatRequest* request,
                                ::mini_fs::HeartbeatReply* response) override;
@@ -101,10 +104,11 @@ class Master : public mini_fs::MasterService::Service {
   std::unordered_map<std::string, std::vector<std::string>>
       chunk_handler_replica_map_;
   std::shared_mutex mtx_;
-  std::atomic<bool> is_running_{true};
 
-  std::thread sweeper_thread_;
-  void SweeperLoop();
+  std::condition_variable_any cv_sweeper_;
+  mutable std::mutex sweeper_mutex_;
+  std::jthread sweeper_thread_;
+  void SweeperLoop(std::stop_token stop_token);
 
   std::vector<std::string> GetAliveServers(const std::string& chunk_handle);
 
