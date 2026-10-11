@@ -126,13 +126,21 @@ class MiniFSEndToEndTest : public ::testing::Test {
     // Gracefully shutdown all servers when the test ends
     for (auto& server : chunk_servers_) {
       server->Shutdown();
+      server->Wait();
     }
     master_server_->Shutdown();
+    master_server_->Wait();
+
+    for (auto& cs : chunk_services_) {
+      cs->Stop();
+    }
 
     // Detach threads (because our Start() is an infinite loop, let the OS
     // reclaim it directly)
     for (auto& t : heartbeat_threads_) {
-      t.detach();
+      if (t.joinable()) {
+        t.join();
+      }
     }
   }
 };
