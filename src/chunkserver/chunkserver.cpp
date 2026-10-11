@@ -4,7 +4,8 @@
 
 #include "utils/constants.h"
 #include "utils/logger.h"
-using namespace mini_fs;
+
+namespace mini_fs {
 
 ChunkServer::ChunkServer(
     std::unique_ptr<ChunkServerMasterCommunicator> master_comm,
@@ -162,3 +163,9 @@ void ChunkServer::Start() {
   LOG_INFO("[ChunkServer] Successfully processed PushData Stream!");
   return ::grpc::Status::OK;
 }
+
+void ChunkServer::Stop() {
+  is_running_.store(false, std::memory_order_release);
+}
+
+}  // namespace mini_fs

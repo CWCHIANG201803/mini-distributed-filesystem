@@ -33,6 +33,7 @@ class ChunkServer : public mini_fs::ChunkServerService::Service {
   ::grpc::Status PushDataInternal(
       std::function<bool(mini_fs::PushDataRequest*)> read_next,
       ::mini_fs::PushDataReply* response);
+  void Stop();
 
  private:
   std::unique_ptr<mini_fs::MasterService::Stub> stub_;
