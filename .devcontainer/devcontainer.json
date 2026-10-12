@@ -18,7 +18,7 @@
       ]
     }
   },
-  "postCreateCommand": "git clone https://github.com/microsoft/vcpkg.git /home/vscode/vcpkg && /home/vscode/vcpkg/bootstrap-vcpkg.sh",
+  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y lcov && git clone https://github.com/microsoft/vcpkg.git /home/vscode/vcpkg && /home/vscode/vcpkg/bootstrap-vcpkg.sh",
   "remoteUser": "vscode",
   "capAdd": [
     "SYS_PTRACE"
