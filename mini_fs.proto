@@ -11,6 +11,7 @@ service MasterService {
     rpc SendHeartbeat (HeartbeatRequest) returns (HeartbeatReply) {}
     rpc CreateFile(CreateFileRequest) returns (CreateFileReply) {}
     rpc GetChunkLocation(GetChunkLocationRequest) returns (GetChunkLocationReply) {}
+    rpc DeleteFile(DeleteFileRequest) returns (DeleteFileReply) {}
 }
 
 // ChunkServer sends to Master
@@ -23,7 +24,8 @@ message HeartbeatRequest {
 // Master replies to ChunkServer
 message HeartbeatReply {
     bool success = 1;               // Whether Master successfully received and updated the status
-    // note: can add command to chunkserver (like, delete garbage chunk)
+    // 🗑️ Piggybacked command: List of physical chunk handles to be reclaimed from disk
+    repeated string orphan_chunks = 2;
 }
 
 // Client to Master
@@ -51,6 +53,14 @@ message GetChunkLocationReply {
   string chunk_handle = 2;
   string primary_location = 3;
   repeated string secondary_locations = 4; // all chunkserver ips containing the chunk
+}
+
+message DeleteFileRequest {
+    string filename = 1; // The absolute path of the file to delete
+}
+
+message DeleteFileReply {
+    bool success = 1;
 }
 
 // ===================================================================
