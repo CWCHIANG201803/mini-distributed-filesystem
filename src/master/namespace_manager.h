@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <chrono>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
@@ -26,8 +27,10 @@ class NamespaceManager {
   // 這兩個現在是公開的，測試程式可以直接呼叫它們！
   MetadataNode* CreateNode(const std::string& path, NodeType type);
   MetadataNode* FindNode(const std::string& path);
+  bool DeleteNode(const std::string& path, uint64_t timestamp);
 
  private:
+  MetadataNode* FindNodeInternal(const std::string& path);
   std::unique_ptr<MetadataNode> root_;
   std::shared_mutex tree_mtx_;
 

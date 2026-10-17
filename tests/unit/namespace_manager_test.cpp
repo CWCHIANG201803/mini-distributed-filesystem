@@ -19,6 +19,7 @@ class NamespaceManagerTest : public ::testing::Test {
     // NamespaceManager constructor initializes an empty root_ automatically.
     Logger::enable_info = false;
     Logger::enable_error = false;
+    Logger::enable_debug = false;
   }
 };
 

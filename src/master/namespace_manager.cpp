@@ -2,8 +2,13 @@
 
 #include <sstream>
 
+#include "utils/logger.h"
+
 using namespace mini_fs;
 
+namespace fs = std::filesystem;
+
+namespace mini_fs {
 NamespaceManager::NamespaceManager() {
   root_ = std::make_unique<MetadataNode>();
   root_->type = NodeType::DIRECTORY;
@@ -23,6 +28,10 @@ std::vector<std::string> NamespaceManager::SplitPath(const std::string& path) {
 
 MetadataNode* NamespaceManager::FindNode(const std::string& path) {
   std::shared_lock<std::shared_mutex> lock(tree_mtx_);
+  return FindNodeInternal(path);
+}
+
+MetadataNode* NamespaceManager::FindNodeInternal(const std::string& path) {
   std::vector<std::string> tokens = SplitPath(path);
 
   MetadataNode* curNode = root_.get();
@@ -33,7 +42,6 @@ MetadataNode* NamespaceManager::FindNode(const std::string& path) {
 
     curNode = curNode->children.at(token).get();
   }
-
   return curNode;
 }
 
@@ -56,3 +64,46 @@ MetadataNode* NamespaceManager::CreateNode(const std::string& path,
 
   return curNode;
 }
+
+bool NamespaceManager::DeleteNode(const std::string& path, uint64_t timestamp) {
+  // check if the path exists
+  // we don't want to touch real file system, and just search over the data
+  // structure only
+  std::unique_lock<std::shared_mutex> lock(tree_mtx_);
+
+  fs::path p = path;
+  std::string file_name =
+      p.filename().string();  // may be dir or file , need to test
+  std::string dir_path = p.parent_path().string();
+
+  MetadataNode* parent_node = FindNodeInternal(dir_path);
+  if (!parent_node || parent_node->type != NodeType::DIRECTORY) {
+    return false;
+  }
+
+  // 2. 檢查檔案是否存在於父節點下，且明確是一個檔案
+  auto it = parent_node->children.find(file_name);
+  if (it == parent_node->children.end() ||
+      it->second->type == NodeType::DIRECTORY) {
+    return false;  // 找不到檔案，或該目標是個資料夾
+  }
+
+  // 3. 🪄 C++17 Extract 零分配改名魔法
+  auto target_handle = parent_node->children.extract(it);
+
+  // 使用傳入的 timestamp，確保測試可預測性
+  std::string deleted_file_name =
+      "~deleted_" + std::to_string(timestamp) + "_" + file_name;
+
+  target_handle.key() = deleted_file_name;  // 直接修改 Handle 的 Key
+  parent_node->children.insert(
+      std::move(target_handle));  // 原封不動塞回 Map 中
+
+  LOG_DEBUG("The file " << file_name << " has been hidden as "
+                        << deleted_file_name);
+
+  // successfully confirmed the node is file to be deleted
+  return true;
+}
+
+}  // namespace mini_fs
