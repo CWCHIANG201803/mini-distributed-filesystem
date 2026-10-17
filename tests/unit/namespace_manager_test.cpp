@@ -83,4 +83,39 @@ TEST_F(NamespaceManagerTest, DistinguishFileTypeCorrectly) {
   EXPECT_EQ(nm_.FindNode("/vcpkg")->type, NodeType::DIRECTORY);
   EXPECT_EQ(nm_.FindNode("/vcpkg.json")->type, NodeType::FILE);
 }
+
+// ===================================================================
+// Test 5: Verify Lazy Deletion correctly renames the file in-place
+// ===================================================================
+TEST_F(NamespaceManagerTest, DeleteNodeRenamesInPlace) {
+  // Arrange: Create a target file in a nested directory
+  nm_.CreateNode("/docs/secret.txt", NodeType::FILE);
+  uint64_t timestamp = 1700000000;
+
+  // Act: Perform lazy deletion
+  bool success = nm_.DeleteNode("/docs/secret.txt", timestamp);
+
+  // Assert: Deletion operation should report success
+  EXPECT_TRUE(success);
+
+  // Assert: The original file should no longer exist
+  EXPECT_EQ(nm_.FindNode("/docs/secret.txt"), nullptr);
+
+  // Assert: The file should be renamed in-place with a hidden prefix
+  // Format: ~deleted_<timestamp>_<filename>
+  MetadataNode* hidden_node =
+      nm_.FindNode("/docs/~deleted_1700000000_secret.txt");
+  ASSERT_NE(hidden_node, nullptr);
+  EXPECT_EQ(hidden_node->type, NodeType::FILE);
+}
+
+// ===================================================================
+// Test 6: Verify DeleteNode handles non-existent files gracefully
+// ===================================================================
+TEST_F(NamespaceManagerTest, DeleteNonExistentNodeReturnsFalse) {
+  uint64_t timestamp = 1700000000;
+
+  // Act & Assert: Attempting to delete a file that isn't there
+  EXPECT_FALSE(nm_.DeleteNode("/ghost/file.txt", timestamp));
+}
 }  // namespace mini_fs
