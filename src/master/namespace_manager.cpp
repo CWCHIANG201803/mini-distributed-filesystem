@@ -102,8 +102,54 @@ bool NamespaceManager::DeleteNode(const std::string& path, uint64_t timestamp) {
   LOG_DEBUG("The file " << file_name << " has been hidden as "
                         << deleted_file_name);
 
+  std::string full_hidden_path =
+      (dir_path == "/" ? "" : dir_path) + "/" + deleted_file_name;
+  // push to the queue
+  trash_queue_.push({full_hidden_path, timestamp});
+
   // successfully confirmed the node is file to be deleted
   return true;
+}
+
+std::vector<std::string> NamespaceManager::SweepTrash(
+    uint64_t current_timestamp, uint64_t ttl_seconds) {
+  std::unique_lock<std::shared_mutex> lock(tree_mtx_);
+  std::vector<std::string> orphan_chunks;
+
+  // 只要佇列不為空，且最前端的檔案已經過期
+  while (!trash_queue_.empty()) {
+    auto [hidden_path, deleted_time] = trash_queue_.front();
+
+    if (current_timestamp - deleted_time < ttl_seconds) {
+      break;
+    }
+
+    trash_queue_.pop();
+
+    // 尋找並徹底刪除該節點
+    fs::path p = hidden_path;
+    std::string file_name = p.filename().string();
+    std::string dir_path = p.parent_path().string();
+
+    MetadataNode* parent = FindNodeInternal(dir_path);
+    if (!parent || parent->type != NodeType::DIRECTORY) {
+      continue;
+    }
+
+    auto it = parent->children.find(file_name);
+    if (it != parent->children.end()) {
+      // Extract all chunk handles before permanent deletion
+      for (const std::string& chunk_handle : it->second->chunk_handles) {
+        orphan_chunks.push_back(chunk_handle);
+      }
+
+      // Permanently destroy the MetadataNode and reclaim RAM
+      parent->children.erase(it);
+      LOG_DEBUG("Permanently deleted metadata for: " << hidden_path);
+    }
+  }
+
+  return orphan_chunks;
 }
 
 }  // namespace mini_fs
