@@ -243,10 +243,11 @@ bool Client::InternalSendWriteCommand(
 ::grpc::Status mini_fs::Client::WriteFile(const std::string& file_name,
                                           const std::string& data,
                                           size_t offset) {
-  size_t chunk_index = offset / kChunkSize;
-  size_t offset_in_chunk = offset % kChunkSize;
+  size_t chunk_index = offset / mini_fs::constants::chunkserver::kChunkSize;
+  size_t offset_in_chunk = offset % mini_fs::constants::chunkserver::kChunkSize;
 
-  if (offset_in_chunk + data.size() > kChunkSize) {
+  if (offset_in_chunk + data.size() >
+      mini_fs::constants::chunkserver::kChunkSize) {
     return ::grpc::Status(
         ::grpc::StatusCode::OUT_OF_RANGE,
         "Write spans across chunk boundaries (not supported yet)");
@@ -307,9 +308,10 @@ bool Client::InternalSendWriteCommand(
 
 ::grpc::Status Client::ReadFile(const std::string& file_name, int offset,
                                 int length, std::string& out_data) {
-  size_t chunk_index = offset / kChunkSize;  // to master
-  size_t offset_in_chunk = offset % kChunkSize;
-  if (offset_in_chunk + length > kChunkSize) {
+  size_t chunk_index =
+      offset / mini_fs::constants::chunkserver::kChunkSize;  // to master
+  size_t offset_in_chunk = offset % mini_fs::constants::chunkserver::kChunkSize;
+  if (offset_in_chunk + length > mini_fs::constants::chunkserver::kChunkSize) {
     return ::grpc::Status(
         ::grpc::StatusCode::OUT_OF_RANGE,
         "Write spans across chunk boundaries (not supported yet)");

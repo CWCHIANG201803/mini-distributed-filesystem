@@ -105,7 +105,8 @@ TEST_F(ChunkServerTest, PushData_OversizedData_ReturnsOutOfRange) {
 
   // 產生一個比 kChunkSize (假設為 64MB) 還大 1 Byte 的字串
   // 註：如果你的測試環境記憶體不夠，這裡可以改成 kChunkSize + 1
-  req.set_data(std::string(kChunkSize + 1, 'X'));
+  req.set_data(
+      std::string(mini_fs::constants::chunkserver::kChunkSize + 1, 'X'));
 
   mini_fs::PushDataReply rep;
 

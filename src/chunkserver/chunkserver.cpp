@@ -132,7 +132,7 @@ void ChunkServer::Stop() { heartbeat_thread_.request_stop(); }
                             "The request input is incomplete");
     }
 
-    if (request.data().size() > kChunkSize) {
+    if (request.data().size() > mini_fs::constants::chunkserver::kChunkSize) {
       LOG_ERROR("[ChunkServer] Client tried to push oversized data.");
       response->set_success(false);
       return ::grpc::Status(::grpc::StatusCode::OUT_OF_RANGE,

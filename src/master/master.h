@@ -29,7 +29,8 @@ struct LeaseInfo {
 struct ChunkServerInfo {
   ServerState state;
   std::chrono::steady_clock::time_point last_heartbeat;
-  // 之後還可以放 capacity, used_space 等等
+  uint64_t used_space;
+  uint64_t total_space;
 };
 
 /*

@@ -2,6 +2,7 @@
 
 #include <thread>
 
+#include "utils/constants.h"
 #include "utils/logger.h"
 #include "utils/utils.h"
 
@@ -56,15 +57,15 @@ mini_fs::Master::Master(const std::string& wal_path,
     : Master(std::make_unique<WALManager>(wal_path), run_background_threads) {}
 
 void Master::SweeperLoop(std::stop_token stop_token) {
-  const uint64_t TTL_SECONDS = 60;
+  // const uint64_t TTL_SECONDS = 60;
   // work first and then sleep
   // why? need to precisely evaluate the next expiration time.
   while (!stop_token.stop_requested()) {
     SweepOnce();
 
     uint64_t now = mini_fs::utils::GetCurrentEpochSeconds();
-    std::vector<std::string> new_orphans =
-        namespace_manager_.SweepTrash(now, TTL_SECONDS);
+    std::vector<std::string> new_orphans = namespace_manager_.SweepTrash(
+        now, mini_fs::constants::master::TRASH_TTL_SECONDS);
 
     // let's keep record to a new place
     if (!new_orphans.empty()) {
@@ -76,8 +77,8 @@ void Master::SweeperLoop(std::stop_token stop_token) {
                                      << " orphan chunks.");
     }
 
-    uint64_t next_expiry =
-        namespace_manager_.GetNextTrashExpiryTime(TTL_SECONDS);
+    uint64_t next_expiry = namespace_manager_.GetNextTrashExpiryTime(
+        mini_fs::constants::master::TRASH_TTL_SECONDS);
     std::chrono::seconds sleep_duration =
         mini_fs::utils::UpdateSleepDuration(next_expiry, 5);
 
@@ -119,14 +120,19 @@ void Master::SweepOnce() {
 ::grpc::Status Master::SendHeartbeat(::grpc::ServerContext* context,
                                      const ::mini_fs::HeartbeatRequest* request,
                                      ::mini_fs::HeartbeatReply* response) {
-  LOG_INFO("Get chunk server :" << request->chunkserver_id());
+  std::string server_id = request->chunkserver_id();
+  LOG_INFO("Get chunk server :" << server_id);
   // the request comes from the chunk server
   {
     std::unique_lock<std::shared_mutex> lock(mtx_);
-    chunk_server_info_[request->chunkserver_id()] =
-        ChunkServerInfo{ServerState::ALIVE, std::chrono::steady_clock::now()};
+    chunk_server_info_[server_id].last_heartbeat =
+        std::chrono::steady_clock::now();
+    chunk_server_info_[server_id].state = ServerState::ALIVE;
+    chunk_server_info_[server_id].total_space = request->total_space();
+    chunk_server_info_[server_id].used_space = request->used_space();
   }
 
+  LOG_INFO("Received heartbeat from " << server_id);
   response->set_success(true);
 
   return ::grpc::Status::OK;
