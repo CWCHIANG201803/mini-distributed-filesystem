@@ -124,6 +124,7 @@ class Master : public mini_fs::MasterService::Service {
   std::unordered_map<std::string, LeaseInfo> chunk_leases_;
 
   std::unique_ptr<IWALManager> wal_manager_;
+  std::vector<std::string> orphan_chunks_pool_;
 };
 
 }  // namespace mini_fs

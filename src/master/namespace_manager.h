@@ -36,6 +36,8 @@ class NamespaceManager {
   std::vector<std::string> SweepTrash(uint64_t current_timestamp,
                                       uint64_t ttl_seconds);
 
+  uint64_t GetNextTrashExpiryTime(uint64_t ttl_seconds);
+
  private:
   MetadataNode* FindNodeInternal(const std::string& path);
   std::unique_ptr<MetadataNode> root_;

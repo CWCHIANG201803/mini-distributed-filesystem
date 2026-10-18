@@ -152,4 +152,12 @@ std::vector<std::string> NamespaceManager::SweepTrash(
   return orphan_chunks;
 }
 
+uint64_t NamespaceManager::GetNextTrashExpiryTime(uint64_t ttl_seconds) {
+  std::shared_lock<std::shared_mutex> lock(tree_mtx_);
+  if (trash_queue_.empty()) {
+    return 0;  // 代表目前沒有垃圾
+  }
+  return trash_queue_.front().second + ttl_seconds;
+}
+
 }  // namespace mini_fs

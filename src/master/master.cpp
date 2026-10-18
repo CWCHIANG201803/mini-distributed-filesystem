@@ -3,6 +3,7 @@
 #include <thread>
 
 #include "utils/logger.h"
+#include "utils/utils.h"
 
 using namespace mini_fs;
 
@@ -55,17 +56,38 @@ mini_fs::Master::Master(const std::string& wal_path,
     : Master(std::make_unique<WALManager>(wal_path), run_background_threads) {}
 
 void Master::SweeperLoop(std::stop_token stop_token) {
+  const uint64_t TTL_SECONDS = 60;
+  // work first and then sleep
+  // why? need to precisely evaluate the next expiration time.
   while (!stop_token.stop_requested()) {
+    SweepOnce();
+
+    uint64_t now = mini_fs::utils::GetCurrentEpochSeconds();
+    std::vector<std::string> new_orphans =
+        namespace_manager_.SweepTrash(now, TTL_SECONDS);
+
+    // let's keep record to a new place
+    if (!new_orphans.empty()) {
+      std::unique_lock<std::shared_mutex> lock(mtx_);
+      for (const std::string& chunk_handle : new_orphans) {
+        orphan_chunks_pool_.push_back(chunk_handle);
+      }
+      LOG_INFO("[Master] Reclaimed " << new_orphans.size()
+                                     << " orphan chunks.");
+    }
+
+    uint64_t next_expiry =
+        namespace_manager_.GetNextTrashExpiryTime(TTL_SECONDS);
+    std::chrono::seconds sleep_duration =
+        mini_fs::utils::UpdateSleepDuration(next_expiry, 5);
+
     std::unique_lock<std::mutex> lock(sweeper_mutex_);
     bool stopped = cv_sweeper_.wait_for(
-        lock, stop_token, std::chrono::seconds(2),
+        lock, stop_token, sleep_duration,
         [&stop_token]() { return stop_token.stop_requested(); });
     if (stopped) {
       break;
     }
-
-    lock.unlock();
-    SweepOnce();
   }
 }
 
