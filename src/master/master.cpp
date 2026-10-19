@@ -135,6 +135,19 @@ void Master::SweepOnce() {
   LOG_INFO("Received heartbeat from " << server_id);
   response->set_success(true);
 
+  {  // padding the result to the reply package
+    std::unique_lock<std::shared_mutex> lock(mtx_);
+    size_t count = 0;
+    while (!orphan_chunks_pool_.empty() &&
+           count < mini_fs::constants::master::MAX_PIGGYBACK_SIZE) {
+      std::string target_chunk = orphan_chunks_pool_.front();
+      orphan_chunks_pool_.pop_front();
+
+      response->add_orphan_chunks(target_chunk);
+      count++;
+    }
+  }
+
   return ::grpc::Status::OK;
 }
 
