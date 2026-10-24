@@ -3,13 +3,15 @@
 #include <thread>
 
 #include "utils/logger.h"
+#include "utils/utils.h"
 
 using namespace mini_fs;
 
 Master::Master(std::unique_ptr<IWALManager> wal_manager,
-               bool run_background_threads)
+               bool run_background_threads, uint64_t trash_ttl_seconds)
     : wal_manager_(std::move(wal_manager)),
-      run_background_threads_(run_background_threads) {
+      run_background_threads_(run_background_threads),
+      trash_ttl_seconds_(trash_ttl_seconds) {
   LOG_INFO("[Master] Init the master");
   root_ = std::make_unique<MetadataNode>();
   root_->type = NodeType::DIRECTORY;
@@ -51,21 +53,43 @@ Master::Master(std::unique_ptr<IWALManager> wal_manager,
 }
 
 mini_fs::Master::Master(const std::string& wal_path,
-                        bool run_background_threads)
-    : Master(std::make_unique<WALManager>(wal_path), run_background_threads) {}
+                        bool run_background_threads, uint64_t trash_ttl_seconds)
+    : Master(std::make_unique<WALManager>(wal_path), run_background_threads,
+             trash_ttl_seconds) {}
 
 void Master::SweeperLoop(std::stop_token stop_token) {
+  // const uint64_t TTL_SECONDS = 60;
+  // work first and then sleep
+  // why? need to precisely evaluate the next expiration time.
   while (!stop_token.stop_requested()) {
+    SweepOnce();
+
+    uint64_t now = mini_fs::utils::GetCurrentEpochSeconds();
+    std::vector<std::string> new_orphans =
+        namespace_manager_.SweepTrash(now, trash_ttl_seconds_);
+
+    // let's keep record to a new place
+    if (!new_orphans.empty()) {
+      std::unique_lock<std::shared_mutex> lock(mtx_);
+      for (const std::string& chunk_handle : new_orphans) {
+        orphan_chunks_pool_.push_back(chunk_handle);
+      }
+      LOG_INFO("[Master] Reclaimed " << new_orphans.size()
+                                     << " orphan chunks.");
+    }
+
+    uint64_t next_expiry =
+        namespace_manager_.GetNextTrashExpiryTime(trash_ttl_seconds_);
+    std::chrono::seconds sleep_duration =
+        mini_fs::utils::UpdateSleepDuration(next_expiry, 5);
+
     std::unique_lock<std::mutex> lock(sweeper_mutex_);
     bool stopped = cv_sweeper_.wait_for(
-        lock, stop_token, std::chrono::seconds(2),
+        lock, stop_token, sleep_duration,
         [&stop_token]() { return stop_token.stop_requested(); });
     if (stopped) {
       break;
     }
-
-    lock.unlock();
-    SweepOnce();
   }
 }
 
@@ -97,15 +121,33 @@ void Master::SweepOnce() {
 ::grpc::Status Master::SendHeartbeat(::grpc::ServerContext* context,
                                      const ::mini_fs::HeartbeatRequest* request,
                                      ::mini_fs::HeartbeatReply* response) {
-  LOG_INFO("Get chunk server :" << request->chunkserver_id());
+  std::string server_id = request->chunkserver_id();
+  LOG_INFO("Get chunk server :" << server_id);
   // the request comes from the chunk server
   {
     std::unique_lock<std::shared_mutex> lock(mtx_);
-    chunk_server_info_[request->chunkserver_id()] =
-        ChunkServerInfo{ServerState::ALIVE, std::chrono::steady_clock::now()};
+    chunk_server_info_[server_id].last_heartbeat =
+        std::chrono::steady_clock::now();
+    chunk_server_info_[server_id].state = ServerState::ALIVE;
+    chunk_server_info_[server_id].total_space = request->total_space();
+    chunk_server_info_[server_id].used_space = request->used_space();
   }
 
+  LOG_INFO("Received heartbeat from " << server_id);
   response->set_success(true);
+
+  {  // padding the result to the reply package
+    std::unique_lock<std::shared_mutex> lock(mtx_);
+    size_t count = 0;
+    while (!orphan_chunks_pool_.empty() &&
+           count < mini_fs::constants::master::MAX_PIGGYBACK_SIZE) {
+      std::string target_chunk = orphan_chunks_pool_.front();
+      orphan_chunks_pool_.pop_front();
+
+      response->add_orphan_chunks(target_chunk);
+      count++;
+    }
+  }
 
   return ::grpc::Status::OK;
 }
@@ -199,6 +241,34 @@ void Master::SweepOnce() {
   LOG_INFO("[Master] The flie "
            << file_name << " has been successfully created, allocated Chunk: "
            << handle_str);
+  return ::grpc::Status::OK;
+}
+
+::grpc::Status Master::DeleteFile(grpc::ServerContext* context,
+                                  const mini_fs::DeleteFileRequest* request,
+                                  mini_fs::DeleteFileReply* response) {
+  std::string file_name = request->filename();
+  if (file_name.empty()) {
+    response->set_success(false);
+    return ::grpc::Status(::grpc::StatusCode::INVALID_ARGUMENT,
+                          "File name cannot be empty");
+  }
+
+  // 取得當前的時間戳記
+  uint64_t current_timestamp = mini_fs::utils::GetCurrentEpochSeconds();
+
+  // 呼叫 NamespaceManager 進行就地改名與隱藏
+  bool success = namespace_manager_.DeleteNode(file_name, current_timestamp);
+
+  if (success) {
+    LOG_INFO(
+        "[Master] Successfully initiated lazy deletion for: " << file_name);
+  } else {
+    LOG_ERROR("[Master] Failed to delete file (not found or is a directory): "
+              << file_name);
+  }
+
+  response->set_success(success);
   return ::grpc::Status::OK;
 }
 

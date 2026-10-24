@@ -108,7 +108,9 @@ bool WALManager::AppendLog(const WALRecord& record) {
   uint64_t current_lsn = next_lsn_++;
   uint32_t checksum = crc32c::Crc32c(serialized_data);
 
-  log_file_.write(reinterpret_cast<const char*>(&WAL_MAGIC), sizeof(WAL_MAGIC));
+  log_file_.write(
+      reinterpret_cast<const char*>(&mini_fs::constants::walmgr::WAL_MAGIC),
+      sizeof(mini_fs::constants::walmgr::WAL_MAGIC));
   log_file_.write(reinterpret_cast<const char*>(&length), sizeof(length));
   log_file_.write(reinterpret_cast<char*>(&current_lsn), 8);
   log_file_.write(serialized_data.data(), length);
@@ -136,7 +138,7 @@ std::vector<WALRecord> WALManager::ReplayLogs() {
   // Why uint64_t? For safety of serialization
   uint64_t magic;
   while (file.read(reinterpret_cast<char*>(&magic), sizeof(magic))) {
-    if (magic != WAL_MAGIC) {
+    if (magic != mini_fs::constants::walmgr::WAL_MAGIC) {
       break;
     }
     uint32_t length;  // Data size

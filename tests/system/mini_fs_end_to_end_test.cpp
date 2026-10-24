@@ -81,7 +81,9 @@ class MiniFSEndToEndTest : public ::testing::Test {
     if (std::filesystem::exists(master_wal_path_)) {
       std::filesystem::remove(master_wal_path_);
     }
-    master_service_ = std::make_unique<Master>();
+    uint64_t trash_ttl_seconds = 2;
+    master_service_ =
+        std::make_unique<Master>(master_wal_path_, true, trash_ttl_seconds);
     grpc::ServerBuilder master_builder;
     master_builder.AddListeningPort("127.0.0.1:50051",
                                     grpc::InsecureServerCredentials());
@@ -179,5 +181,78 @@ TEST_F(MiniFSEndToEndTest, EndToEndFileCreationAndReadWrite) {
   LOG_INFO(
       ">>> 🎉 Perfect! Passed the integration test! Read and written data are "
       "completely consistent!");
+}
+
+// ===================================================================
+// Test: End-to-End Lazy Deletion and Physical Space Reclamation
+// ===================================================================
+TEST_F(MiniFSEndToEndTest, EndToEndLazyDeletionAndReclamation) {
+  // [Arrange] Init the client
+  auto channel = grpc::CreateChannel("127.0.0.1:50051",
+                                     grpc::InsecureChannelCredentials());
+  Client client(std::make_unique<GrpcClientMasterCommunicator>(channel),
+                std::make_unique<GrpcClientChunkServerCommunicator>(),
+                "Integration-Client", 1000);
+
+  std::string file_name = "/integration/lazy_trash.txt";
+  std::string write_data = "This data will be garbage collected.";
+
+  // 1. Client create and write the file
+  bool create_success = client.CreateFile(file_name);
+  ASSERT_TRUE(create_success) << "Failed to create file for deletion test.";
+
+  size_t offset = 0;
+  ::grpc::Status status = client.WriteFile(file_name, write_data, offset);
+  ASSERT_TRUE(status.ok()) << "Failed to write data to ChunkServers.";
+
+  // 2. Acquired allocated chunk handle, and allocate the created file is
+  // already in the disk
+  std::string chunk_handle;
+  std::string primary_ip;
+  std::vector<std::string> secondary_ips;
+  bool get_loc = client.GetChunkLocationFromMaster(file_name, 0, chunk_handle,
+                                                   primary_ip, secondary_ips);
+  ASSERT_TRUE(get_loc);
+
+  // The sandbox of ChunkServer is /tmp/mini_fs_chunks
+  std::filesystem::path chunk_path =
+      std::filesystem::path("/tmp/mini_fs_chunks") / chunk_handle;
+  EXPECT_TRUE(std::filesystem::exists(chunk_path))
+      << "Physical chunk file should exist before deletion.";
+
+  // ==========================================
+  // [Act] Activate Lazy Deletion
+  // ==========================================
+  LOG_INFO("[Test] Client initiates DeleteFile...");
+  bool delete_success = client.DeleteFile(file_name);
+  ASSERT_TRUE(delete_success) << "Client failed to send DeleteFile request.";
+
+  // The file is just deleted, the master should not be able to find the
+  // original path.
+  bool get_loc_after = client.GetChunkLocationFromMaster(
+      file_name, 0, chunk_handle, primary_ip, secondary_ips);
+  EXPECT_FALSE(get_loc_after)
+      << "File should be hidden immediately after deletion.";
+
+  // ==========================================
+  // [Wait] 等待分散式系統非同步協作 (Time Travel)
+  // ==========================================
+  // 我們等待 TTL 到期 + Sweeper 甦醒 + Heartbeat 交換的時間
+  // 假設 TTL = 2s, Sweeper 週期 2s, Heartbeat 週期 5s，等 10 秒非常充裕
+  LOG_INFO(
+      "[Test] Waiting 10 seconds for TTL, Sweeper, and Heartbeat "
+      "Piggybacking...");
+  std::this_thread::sleep_for(std::chrono::seconds(10));
+
+  // ==========================================
+  // [Assert] 終極物理驗證 (The Ultimate Verification)
+  // ==========================================
+  LOG_INFO("[Test] Verifying physical disk space reclamation...");
+  // 如果整個流程打通，這顆檔案應該已經被 LocalFileSystem 抹除
+  EXPECT_FALSE(std::filesystem::exists(chunk_path))
+      << "The physical chunk file " << chunk_handle
+      << " STILL EXISTS on disk! Reclamation failed.";
+
+  LOG_INFO("[Test] >>> 🎉 Lazy Deletion End-to-End Verification Passed!");
 }
 }  // namespace mini_fs

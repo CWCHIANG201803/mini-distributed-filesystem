@@ -4,7 +4,7 @@
 
 #include "utils/logger.h"
 
-using namespace mini_fs;
+namespace mini_fs {
 namespace fs = std::filesystem;
 
 LocalFileSystem::LocalFileSystem(const std::string& base_path)
@@ -148,7 +148,35 @@ bool LocalFileSystem::ReadChunkData(const std::string& chunk_handle, int offset,
   return true;
 }
 
+bool LocalFileSystem::DeleteChunk(const std::string& chunk_handle) {
+  // remove chunk from the file system
+  std::filesystem::path chunk_path =
+      std::filesystem::path(base_path_) / chunk_handle;
+  std::error_code ec;
+
+  // 使用帶有 error_code 的 remove 版本，避免拋出例外
+  bool success = std::filesystem::remove(chunk_path, ec);
+
+  if (ec) {
+    LOG_ERROR("[LocalFS] Failed to delete physical chunk "
+              << chunk_handle << ": " << ec.message());
+    return false;
+  }
+
+  if (success) {
+    LOG_INFO("[LocalFS] Physically reclaimed disk space for chunk: "
+             << chunk_handle);
+  } else {
+    // 檔案可能已經不存在（例如被手動砍掉或重複刪除），不算嚴重錯誤
+    LOG_DEBUG("[LocalFS] Chunk " << chunk_handle
+                                 << " not found on disk during deletion.");
+  }
+
+  return true;
+}
+
 std::string LocalFileSystem::GetFullPath(
     const std::string& chunk_handle) const {
   return base_path_ + "/" + chunk_handle;
 }
+}  // namespace mini_fs

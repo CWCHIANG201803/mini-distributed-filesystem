@@ -174,4 +174,23 @@ TEST_F(LocalFileSystemTest, CopyFile_SuccessAndFailure) {
                                std::filesystem::perm_options::replace);
 }
 
+TEST_F(LocalFileSystemTest, DeletePhysicalChunkSuccessfully) {
+  // 1. 在沙盒內寫入一個實體的 Chunk 檔案
+  std::string chunk_handle = "ch-orphan-9999";
+  std::string data = "Garbage Data";
+  fs_->WriteFile(chunk_handle, 0, data);
+
+  // 驗證檔案真的存在於硬碟
+  std::filesystem::path chunk_path =
+      std::filesystem::path(sandbox_dir_) / chunk_handle;
+  EXPECT_TRUE(std::filesystem::exists(chunk_path));
+
+  // 2. 呼叫我們 Phase 4 剛實作的 DeleteChunk
+  bool success = fs_->DeleteChunk(chunk_handle);
+  EXPECT_TRUE(success);
+
+  // 3. 驗證實體檔案確實被抹除
+  EXPECT_FALSE(std::filesystem::exists(chunk_path));
+}
+
 }  // namespace mini_fs

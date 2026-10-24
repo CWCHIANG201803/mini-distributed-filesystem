@@ -115,7 +115,7 @@ add_executable(master
                 src/master/master.cpp 
                 src/master/master_main.cpp ${PROTO_SRCS} ${GRPC_SRCS}
                 src/master/namespace_manager.cpp)
-target_link_libraries(master PRIVATE gRPC::grpc++ protobuf::libprotobuf wal_lib)
+target_link_libraries(master PRIVATE gRPC::grpc++ protobuf::libprotobuf wal_lib utils_lib)
 target_include_directories(master PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" 
                         "${CMAKE_SOURCE_DIR}/src" 
                         ${CMAKE_CURRENT_SOURCE_DIR}/master

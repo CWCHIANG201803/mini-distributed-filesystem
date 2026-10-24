@@ -34,7 +34,7 @@ class Client {
                   const std::string& clientAddress = "",
                   int retry_delay_ms = 3000);
   bool CreateFile(const std::string& fileName);
-
+  bool DeleteFile(const std::string& filename);
   std::string GetChunkHandle(const std::string& file_name) const {
     return chunk_handle_replica_map_.at(file_name).first;
   }

@@ -29,7 +29,21 @@ bool ChunkServer::SendHeartbeatOnce() {
     LOG_INFO("[ChunkServer] Fail to connect to the master! Retrying in 5s...");
     return false;
   }
-  return rep.success();
+
+  if (!rep.success()) {
+    return false;
+  }
+
+  if (rep.orphan_chunks_size() > 0) {
+    LOG_INFO("[ChunkServer] Received garbage collection command for "
+             << rep.orphan_chunks_size() << " chunks.");
+    for (int i = 0; i < rep.orphan_chunks_size(); i++) {
+      const std::string orphan_handle = rep.orphan_chunks(i);
+      fs_->DeleteChunk(orphan_handle);
+    }
+  }
+
+  return true;
 }
 
 void ChunkServer::Start() {
@@ -132,7 +146,7 @@ void ChunkServer::Stop() { heartbeat_thread_.request_stop(); }
                             "The request input is incomplete");
     }
 
-    if (request.data().size() > kChunkSize) {
+    if (request.data().size() > mini_fs::constants::chunkserver::kChunkSize) {
       LOG_ERROR("[ChunkServer] Client tried to push oversized data.");
       response->set_success(false);
       return ::grpc::Status(::grpc::StatusCode::OUT_OF_RANGE,
