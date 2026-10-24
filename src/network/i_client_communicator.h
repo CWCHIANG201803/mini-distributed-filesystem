@@ -20,6 +20,10 @@ class ClientMasterCommunicator {
       grpc::ClientContext* context,
       const mini_fs::GetChunkLocationRequest& request,
       mini_fs::GetChunkLocationReply* reply) = 0;
+
+  virtual grpc::Status DeleteFile(grpc::ClientContext* context,
+                                  const mini_fs::DeleteFileRequest& request,
+                                  mini_fs::DeleteFileReply* reply) = 0;
 };
 
 class ClientChunkServerCommunicator {

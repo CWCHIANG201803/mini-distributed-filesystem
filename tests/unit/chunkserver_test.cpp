@@ -263,6 +263,7 @@ class MockFileSystem : public IFileSystem {
               (const std::string& chunk_handle, int offset, int length,
                std::string& out_data),
               (override));
+  MOCK_METHOD(bool, DeleteChunk, (const std::string& chunk_handle), (override));
 };
 
 // 2. 測試治具

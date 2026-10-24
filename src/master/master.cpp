@@ -2,16 +2,16 @@
 
 #include <thread>
 
-#include "utils/constants.h"
 #include "utils/logger.h"
 #include "utils/utils.h"
 
 using namespace mini_fs;
 
 Master::Master(std::unique_ptr<IWALManager> wal_manager,
-               bool run_background_threads)
+               bool run_background_threads, uint64_t trash_ttl_seconds)
     : wal_manager_(std::move(wal_manager)),
-      run_background_threads_(run_background_threads) {
+      run_background_threads_(run_background_threads),
+      trash_ttl_seconds_(trash_ttl_seconds) {
   LOG_INFO("[Master] Init the master");
   root_ = std::make_unique<MetadataNode>();
   root_->type = NodeType::DIRECTORY;
@@ -53,8 +53,9 @@ Master::Master(std::unique_ptr<IWALManager> wal_manager,
 }
 
 mini_fs::Master::Master(const std::string& wal_path,
-                        bool run_background_threads)
-    : Master(std::make_unique<WALManager>(wal_path), run_background_threads) {}
+                        bool run_background_threads, uint64_t trash_ttl_seconds)
+    : Master(std::make_unique<WALManager>(wal_path), run_background_threads,
+             trash_ttl_seconds) {}
 
 void Master::SweeperLoop(std::stop_token stop_token) {
   // const uint64_t TTL_SECONDS = 60;
@@ -64,8 +65,8 @@ void Master::SweeperLoop(std::stop_token stop_token) {
     SweepOnce();
 
     uint64_t now = mini_fs::utils::GetCurrentEpochSeconds();
-    std::vector<std::string> new_orphans = namespace_manager_.SweepTrash(
-        now, mini_fs::constants::master::TRASH_TTL_SECONDS);
+    std::vector<std::string> new_orphans =
+        namespace_manager_.SweepTrash(now, trash_ttl_seconds_);
 
     // let's keep record to a new place
     if (!new_orphans.empty()) {
@@ -77,8 +78,8 @@ void Master::SweeperLoop(std::stop_token stop_token) {
                                      << " orphan chunks.");
     }
 
-    uint64_t next_expiry = namespace_manager_.GetNextTrashExpiryTime(
-        mini_fs::constants::master::TRASH_TTL_SECONDS);
+    uint64_t next_expiry =
+        namespace_manager_.GetNextTrashExpiryTime(trash_ttl_seconds_);
     std::chrono::seconds sleep_duration =
         mini_fs::utils::UpdateSleepDuration(next_expiry, 5);
 
@@ -240,6 +241,34 @@ void Master::SweepOnce() {
   LOG_INFO("[Master] The flie "
            << file_name << " has been successfully created, allocated Chunk: "
            << handle_str);
+  return ::grpc::Status::OK;
+}
+
+::grpc::Status Master::DeleteFile(grpc::ServerContext* context,
+                                  const mini_fs::DeleteFileRequest* request,
+                                  mini_fs::DeleteFileReply* response) {
+  std::string file_name = request->filename();
+  if (file_name.empty()) {
+    response->set_success(false);
+    return ::grpc::Status(::grpc::StatusCode::INVALID_ARGUMENT,
+                          "File name cannot be empty");
+  }
+
+  // 取得當前的時間戳記
+  uint64_t current_timestamp = mini_fs::utils::GetCurrentEpochSeconds();
+
+  // 呼叫 NamespaceManager 進行就地改名與隱藏
+  bool success = namespace_manager_.DeleteNode(file_name, current_timestamp);
+
+  if (success) {
+    LOG_INFO(
+        "[Master] Successfully initiated lazy deletion for: " << file_name);
+  } else {
+    LOG_ERROR("[Master] Failed to delete file (not found or is a directory): "
+              << file_name);
+  }
+
+  response->set_success(success);
   return ::grpc::Status::OK;
 }
 

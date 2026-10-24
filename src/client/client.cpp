@@ -66,6 +66,21 @@ bool Client::CreateFile(const std::string& file_name) {
   return false;
 }
 
+bool Client::DeleteFile(const std::string& filename) {
+  ::grpc::ClientContext context;
+  mini_fs::DeleteFileRequest request;
+  request.set_filename(filename);
+  mini_fs::DeleteFileReply reply;
+
+  grpc::Status status = master_comm_->DeleteFile(&context, request, &reply);
+  if (!status.ok()) {
+    LOG_ERROR(
+        "[Client] Failed to delete file. Error: " << status.error_message());
+    return false;
+  }
+  return reply.success();
+}
+
 bool Client::GetChunkLocationFromMaster(
     const std::string& filename, int32_t chunk_index,
     std::string& out_chunk_handle, std::string& primary_ip,
@@ -102,11 +117,14 @@ bool Client::GetChunkLocationFromMaster(
            << filename << " the chunk handle " << out_chunk_handle);
   LOG_INFO("[Client] The replica locations : ");
   LOG_INFO("[Client] Primary : " << primary_ip);
-  LOG_INFO("[Client] Secondary : ");
+  std::stringstream ss;
+  ss << "[Client] Secondary : ";
   for (int idx = 0; idx < rep.secondary_locations_size(); idx++) {
     secondary_ips.push_back(rep.secondary_locations(idx));
-    LOG_INFO("[Client] " << secondary_ips[idx]);
+    ss << secondary_ips[idx];
+    ss << " ";
   }
+  LOG_INFO(ss.str());
 
   return true;
 }

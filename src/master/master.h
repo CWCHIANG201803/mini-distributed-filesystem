@@ -14,6 +14,7 @@
 
 #include "mini_fs.grpc.pb.h"
 #include "namespace_manager.h"
+#include "utils/constants.h"
 #include "wal_manager.h"
 
 namespace mini_fs {
@@ -81,9 +82,13 @@ class Master : public mini_fs::MasterService::Service {
   friend class MasterServiceTest;  // why do we need this?
  public:
   Master(std::unique_ptr<IWALManager> wal_manager,
-         bool run_background_threads = true);
+         bool run_background_threads = true,
+         uint64_t trash_ttl_seconds =
+             mini_fs::constants::master::TRASH_TTL_SECONDS);
   Master(const std::string& wal_path = "/tmp/mini_fs_master.log",
-         bool run_background_threads = true);
+         bool run_background_threads = true,
+         uint64_t trash_ttl_seconds =
+             mini_fs::constants::master::TRASH_TTL_SECONDS);
   ~Master() = default;
   ::grpc::Status SendHeartbeat(::grpc::ServerContext* context,
                                const ::mini_fs::HeartbeatRequest* request,
@@ -95,6 +100,10 @@ class Master : public mini_fs::MasterService::Service {
       ::grpc::ServerContext* context,
       const ::mini_fs::GetChunkLocationRequest* request,
       ::mini_fs::GetChunkLocationReply* response) override;
+
+  ::grpc::Status DeleteFile(grpc::ServerContext* context,
+                            const ::mini_fs::DeleteFileRequest* request,
+                            ::mini_fs::DeleteFileReply* response) override;
 
   void SweepOnce();
 
@@ -126,6 +135,8 @@ class Master : public mini_fs::MasterService::Service {
 
   std::unique_ptr<IWALManager> wal_manager_;
   std::deque<std::string> orphan_chunks_pool_;
+
+  uint64_t trash_ttl_seconds_;  // 👈 新增成員變數來記住這個設定
 };
 
 }  // namespace mini_fs
