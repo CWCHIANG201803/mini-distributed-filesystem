@@ -102,7 +102,9 @@ bool WALManager::AppendLog(const WALRecord& record) {
   }
 
   std::string serialized_data;
-  record.SerializeToString(&serialized_data);
+  if (!record.SerializeToString(&serialized_data)) {
+    return false;
+  }
 
   uint32_t length = serialized_data.size();
   uint64_t current_lsn = next_lsn_++;
@@ -167,7 +169,9 @@ std::vector<WALRecord> WALManager::ReplayLogs() {
     }
 
     WALRecord record;
-    record.ParseFromString(buffer);
+    if (!record.ParseFromString(buffer)) {
+      return {};
+    }
     result.push_back(record);
   }
   return result;
