@@ -19,6 +19,7 @@ message HeartbeatRequest {
     string chunkserver_id = 1;      // Unique identifier for ChunkServer (typically IP:Port)
     int64 total_space = 2;          // Total capacity of the node (Bytes)
     int64 used_space = 3;           // Used capacity of the node (Bytes)
+    repeated string request_lease_extensions = 4;
 }
 
 // Master replies to ChunkServer
@@ -26,6 +27,7 @@ message HeartbeatReply {
     bool success = 1;               // Whether Master successfully received and updated the status
     // 🗑️ Piggybacked command: List of physical chunk handles to be reclaimed from disk
     repeated string orphan_chunks = 2;
+    repeated string granted_lease_extensions = 3;
 }
 
 // Client to Master
