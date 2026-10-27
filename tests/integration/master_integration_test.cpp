@@ -14,9 +14,8 @@
 #include "master/wal_manager.h"
 #include "utils/logger.h"
 
-namespace fs = std::filesystem;
-
 namespace mini_fs {
+namespace fs = std::filesystem;
 class MasterIntegrationTest : public ::testing::Test {
  protected:
   void SetUp() override {

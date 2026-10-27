@@ -5,7 +5,7 @@
 #include "utils/logger.h"
 #include "utils/utils.h"
 
-using namespace mini_fs;
+namespace mini_fs {
 
 Master::Master(std::unique_ptr<IWALManager> wal_manager,
                bool run_background_threads, uint64_t trash_ttl_seconds)
@@ -355,3 +355,4 @@ std::vector<std::string> Master::GetAliveServers(
 
   return alive_servers;
 }
+}  // namespace mini_fs
