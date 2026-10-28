@@ -149,6 +149,23 @@ void Master::SweepOnce() {
     }
   }
 
+  // lease extension
+  {
+    std::unique_lock<std::shared_mutex> lock(mtx_);
+    for (auto chunk : request->request_lease_extensions()) {
+      auto it = chunk_leases_.find(chunk);
+      if (it != chunk_leases_.end()) {
+        if (it->second.primary != request->chunkserver_id()) {
+          continue;
+        }
+        it->second.expiration_time =
+            std::chrono::steady_clock::now() +
+            std::chrono::seconds(60);  // expiration time
+        response->add_granted_lease_extensions(chunk);
+      }
+    }
+  }
+
   return ::grpc::Status::OK;
 }
 
