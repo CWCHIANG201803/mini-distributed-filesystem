@@ -48,6 +48,9 @@ class ChunkServer : public mini_fs::ChunkServerService::Service {
   std::unique_ptr<ChunkServerMasterCommunicator> master_comm_;
   StagingBuffer stag_buffer_;
   std::unique_ptr<ChunkServerPeerCommunicator> peer_comm_;
+  std::unordered_map<std::string, std::chrono::steady_clock::time_point>
+      active_primary_leases_;
+  mutable std::shared_mutex lease_mtx_;
 
   std::condition_variable_any cv_heartbeat_;
   mutable std::mutex heartbeat_mutex_;

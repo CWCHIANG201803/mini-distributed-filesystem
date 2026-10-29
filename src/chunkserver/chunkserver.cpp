@@ -24,6 +24,11 @@ bool ChunkServer::SendHeartbeatOnce() {
   req.set_chunkserver_id(serverAddress_);
 
   mini_fs::HeartbeatReply rep;
+
+  for (auto active_primary_lease : active_primary_leases_) {
+    req.add_request_lease_extensions(active_primary_lease.first);
+  }
+
   ::grpc::Status status = master_comm_->SendHeartbeat(&context, req, &rep);
   if (!status.ok()) {
     LOG_INFO("[ChunkServer] Fail to connect to the master! Retrying in 5s...");
@@ -40,6 +45,23 @@ bool ChunkServer::SendHeartbeatOnce() {
     for (int i = 0; i < rep.orphan_chunks_size(); i++) {
       const std::string orphan_handle = rep.orphan_chunks(i);
       fs_->DeleteChunk(orphan_handle);
+    }
+  }
+
+  {
+    // create a new unordered_map and later exchange!
+    std::unordered_map<std::string, std::chrono::steady_clock::time_point>
+        next_leases;
+    auto new_expire_time =
+        std::chrono::steady_clock::now() + std::chrono::seconds(60);
+
+    for (const auto& granted_chunk : rep.granted_lease_extensions()) {
+      next_leases[granted_chunk] = new_expire_time;
+    }
+
+    {
+      std::unique_lock<std::shared_mutex> lock(lease_mtx_);
+      active_primary_leases_ = std::move(next_leases);
     }
   }
 
@@ -84,6 +106,12 @@ void ChunkServer::Stop() { heartbeat_thread_.request_stop(); }
   }
 
   std::string chunk_handle = request->chunk_handle();
+
+  if (std::chrono::steady_clock::now() > active_primary_leases_[chunk_handle]) {
+    return ::grpc::Status(::grpc::StatusCode::PERMISSION_DENIED,
+                          "the chunk is expired");
+  }
+
   // 呼叫介面，不用管底層怎麼實作！
   bool success =
       fs_->WriteFile(chunk_handle, request->offset(), staged_data_opt.value());

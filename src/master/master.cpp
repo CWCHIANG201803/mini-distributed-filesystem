@@ -134,7 +134,6 @@ void Master::SweepOnce() {
   }
 
   LOG_INFO("Received heartbeat from " << server_id);
-  response->set_success(true);
 
   {  // padding the result to the reply package
     std::unique_lock<std::shared_mutex> lock(mtx_);
@@ -165,6 +164,7 @@ void Master::SweepOnce() {
       }
     }
   }
+  response->set_success(true);
 
   return ::grpc::Status::OK;
 }
