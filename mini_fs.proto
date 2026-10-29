@@ -73,6 +73,7 @@ service ChunkServerService {
     rpc WriteChunk(WriteChunkRequest) returns (WriteChunkReply) {}
     rpc ReadChunk(ReadChunkRequest) returns (ReadChunkReply) {}
     rpc PushData(stream PushDataRequest) returns (PushDataReply) {}
+    rpc GrantLease(GrantLeaseRequest) returns (GrantLeaseReply) {}
 }
 
 message WriteChunkRequest {
@@ -111,4 +112,14 @@ message PushDataRequest {
 message PushDataReply {
     bool success = 1;
     int32 bytes_written = 2;
+}
+
+message GrantLeaseRequest {
+    string chunk_handle = 1;
+    // 為了避免時鐘偏移，通常傳遞「租約時長 (秒)」，而不是絕對時間戳
+    int32 lease_duration_seconds = 2;
+}
+
+message GrantLeaseReply {
+    bool success = 1;
 }
