@@ -107,9 +107,20 @@ void ChunkServer::Stop() { heartbeat_thread_.request_stop(); }
 
   std::string chunk_handle = request->chunk_handle();
 
-  if (std::chrono::steady_clock::now() > active_primary_leases_[chunk_handle]) {
-    return ::grpc::Status(::grpc::StatusCode::PERMISSION_DENIED,
-                          "the chunk is expired");
+  {
+    std::shared_lock<std::shared_mutex> lock(lease_mtx_);
+    auto it = active_primary_leases_.find(chunk_handle);
+    if (it == active_primary_leases_.end() ||
+        std::chrono::steady_clock::now() >= it->second) {
+      // the chunk by the client is not granted by the
+      // master or expired.
+      LOG_ERROR("Rejecting write for " << chunk_handle
+                                       << " - Not primary or lease expired.");
+
+      // 回傳 PERMISSION_DENIED 或 UNAVAILABLE，強制 Client 放棄這次寫入
+      return ::grpc::Status(::grpc::StatusCode::PERMISSION_DENIED,
+                            "Not the active primary or lease expired");
+    }
   }
 
   // 呼叫介面，不用管底層怎麼實作！

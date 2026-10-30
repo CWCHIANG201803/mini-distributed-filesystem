@@ -14,6 +14,7 @@
 
 #include "mini_fs.grpc.pb.h"
 #include "namespace_manager.h"
+#include "network/master_communicator.h"
 #include "utils/constants.h"
 #include "wal_manager.h"
 
@@ -110,6 +111,9 @@ class Master : public mini_fs::MasterService::Service {
  private:
   std::unordered_map<std::string, ChunkServerInfo> chunk_server_info_;
 
+  // chunk server communicator
+  std::unique_ptr<GrpcMasterChunkServerCommunicator> cs_comm_;
+
   // key: chunk_handler, val: list of replica locations
   std::unordered_map<std::string, std::vector<std::string>>
       chunk_handler_replica_map_;
@@ -121,7 +125,9 @@ class Master : public mini_fs::MasterService::Service {
   void SweeperLoop(std::stop_token stop_token);
 
   std::vector<std::string> GetAliveServers(const std::string& chunk_handle);
-
+  bool SendGrantLeaseRPC(const std::string& target_ip,
+                         const std::string& chunk_handle,
+                         int lease_duration_seconds);
   std::unique_ptr<MetadataNode> root_;
   std::shared_mutex tree_mtx_;
 
