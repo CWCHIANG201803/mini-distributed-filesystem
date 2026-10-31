@@ -94,6 +94,35 @@ void ChunkServer::HeartbeatLoop(std::stop_token stop_token) {
 
 void ChunkServer::Stop() { heartbeat_thread_.request_stop(); }
 
+::grpc::Status ChunkServer::GrantLease(
+    ::grpc::ServerContext* context, const ::mini_fs::GrantLeaseRequest* request,
+    ::mini_fs::GrantLeaseReply* response) {
+  std::string chunk_handle = request->chunk_handle();
+  int32_t duration_sec = request->lease_duration_seconds();
+
+  // 檢查 input 是否有效 (防呆)
+  if (chunk_handle.empty() || duration_sec <= 0) {
+    response->set_success(false);
+    return ::grpc::Status(::grpc::StatusCode::INVALID_ARGUMENT,
+                          "Invalid lease request");
+  }
+
+  {
+    std::unique_lock<std::shared_mutex> lock(lease_mtx_);
+    auto local_expiration =
+        std::chrono::steady_clock::now() + std::chrono::seconds(duration_sec);
+
+    active_primary_leases_[chunk_handle] = local_expiration;
+  }
+
+  LOG_INFO("[ChunkServer] Successfully granted Primary lease for chunk: "
+           << chunk_handle);
+
+  // 🌟 這裡設為 true，測試就會綠燈了！
+  response->set_success(true);
+  return ::grpc::Status::OK;
+}
+
 ::grpc::Status ChunkServer::WriteChunk(
     ::grpc::ServerContext* context, const ::mini_fs::WriteChunkRequest* request,
     ::mini_fs::WriteChunkReply* response) {

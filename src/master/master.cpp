@@ -10,8 +10,10 @@
 namespace mini_fs {
 
 Master::Master(std::unique_ptr<IWALManager> wal_manager,
+               std::unique_ptr<MasterChunkServerCommunicator> cs_comm,
                bool run_background_threads, uint64_t trash_ttl_seconds)
     : wal_manager_(std::move(wal_manager)),
+      cs_comm_(std::move(cs_comm)),
       run_background_threads_(run_background_threads),
       trash_ttl_seconds_(trash_ttl_seconds) {
   LOG_INFO("[Master] Init the master");
@@ -55,9 +57,12 @@ Master::Master(std::unique_ptr<IWALManager> wal_manager,
 }
 
 mini_fs::Master::Master(const std::string& wal_path,
+                        std::unique_ptr<MasterChunkServerCommunicator> cs_comm,
                         bool run_background_threads, uint64_t trash_ttl_seconds)
-    : Master(std::make_unique<WALManager>(wal_path), run_background_threads,
-             trash_ttl_seconds) {}
+    : Master(std::make_unique<WALManager>(wal_path),
+             cs_comm ? std::move(cs_comm)
+                     : std::make_unique<GrpcMasterChunkServerCommunicator>(),
+             run_background_threads, trash_ttl_seconds) {}
 
 void Master::SweeperLoop(std::stop_token stop_token) {
   // const uint64_t TTL_SECONDS = 60;

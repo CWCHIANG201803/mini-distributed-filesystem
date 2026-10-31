@@ -313,6 +313,17 @@ TEST_F(ChunkServerWriteTest, WriteNewChunkSuccessfully) {
   chunk_server_->PushDataInternal(mock_reader, &push_rep);
   EXPECT_TRUE(push_rep.success());
 
+  // 🌟 補上這段：先發給自己一個租約，假裝 Master 剛授權給我
+  mini_fs::GrantLeaseRequest lease_req;
+  lease_req.set_chunk_handle("chunk-1001");  // 假設你要寫入的 chunk 是這個
+  lease_req.set_lease_duration_seconds(60);
+  mini_fs::GrantLeaseReply lease_rep;
+  grpc::ServerContext lease_context;
+
+  // 直接呼叫 ChunkServer 的 RPC Handler
+  chunk_server_->GrantLease(&lease_context, &lease_req, &lease_rep);
+  ASSERT_TRUE(lease_rep.success());
+
   // stage 2 : write data to replica
   ::grpc::ServerContext context;
   mini_fs::WriteChunkRequest write_req;

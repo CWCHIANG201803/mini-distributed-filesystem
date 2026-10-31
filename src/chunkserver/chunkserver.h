@@ -35,6 +35,10 @@ class ChunkServer : public mini_fs::ChunkServerService::Service {
       ::grpc::ServerReader<::mini_fs::PushDataRequest>* reader,
       ::mini_fs::PushDataReply* response) override;
 
+  ::grpc::Status GrantLease(::grpc::ServerContext* context,
+                            const ::mini_fs::GrantLeaseRequest* request,
+                            ::mini_fs::GrantLeaseReply* response) override;
+
   ::grpc::Status PushDataInternal(
       std::function<bool(mini_fs::PushDataRequest*)> read_next,
       ::mini_fs::PushDataReply* response);

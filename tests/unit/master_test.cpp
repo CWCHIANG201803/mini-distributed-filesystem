@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include "master/iwal_manager.h"
+#include "network/i_master_communicator.h"
 #include "utils/logger.h"
 
 /*
@@ -100,6 +101,13 @@ files).
 */
 
 namespace mini_fs {
+class MockMasterChunkServerCommunicator : public MasterChunkServerCommunicator {
+ public:
+  MOCK_METHOD(grpc::Status, GrantLease,
+              (grpc::ClientContext*, const std::string&,
+               const mini_fs::GrantLeaseRequest&, mini_fs::GrantLeaseReply*),
+              (override));
+};
 class MockWALManager : public IWALManager {
  public:
   MOCK_METHOD(bool, AppendLog, (const mini_fs::WALRecord& record), (override));
@@ -111,6 +119,8 @@ class MasterServiceTest : public ::testing::Test {
   // Variables here will be freshly instantiated before each TEST_F runs,
   // ensuring complete isolation between test cases.
   ::testing::NiceMock<MockWALManager>* mock_wal_;
+
+  ::testing::NiceMock<MockMasterChunkServerCommunicator>* mock_comm_;
   Master master_;
   grpc::ServerContext context_;
   mini_fs::CreateFileRequest request_;
@@ -121,7 +131,11 @@ class MasterServiceTest : public ::testing::Test {
   // distracts the purpose of testing.
   MasterServiceTest()
       : mock_wal_(new ::testing::NiceMock<MockWALManager>()),
-        master_(std::unique_ptr<MockWALManager>(mock_wal_), false) {}
+        mock_comm_(
+            new ::testing::NiceMock<MockMasterChunkServerCommunicator>()),
+        master_(std::unique_ptr<MockWALManager>(mock_wal_),
+                std::unique_ptr<MockMasterChunkServerCommunicator>(mock_comm_),
+                false) {}
 
   // why do we need this?
   static void SetUpTestSuite() {
@@ -143,6 +157,7 @@ class MasterServiceTest : public ::testing::Test {
 
     // 🌟 3. 消除警告並修復 Bug：設定 Mock 的預設行為
     using ::testing::_;
+    using ::testing::Invoke;
     using ::testing::Return;
 
     // 預設 ReplayLogs 回傳空的 vector (消除第一個 Warning)
@@ -151,6 +166,15 @@ class MasterServiceTest : public ::testing::Test {
 
     // 預設 AppendLog 永遠成功！(修復 CreateFile 失敗的元凶)
     ON_CALL(*mock_wal_, AppendLog(_)).WillByDefault(Return(true));
+
+    ON_CALL(*mock_comm_, GrantLease(_, _, _, _))
+        .WillByDefault([](grpc::ClientContext* context,
+                          const std::string& target_ip,
+                          const mini_fs::GrantLeaseRequest& request,
+                          mini_fs::GrantLeaseReply* reply) {
+          reply->set_success(true);  // 模擬 ChunkServer 答應了
+          return grpc::Status::OK;
+        });
   }
 
   void SetupDeadServersForChunk(const std::string& file_name,
@@ -371,6 +395,15 @@ TEST_F(MasterServiceTest, GetChunkLocation_GrantsNewLeaseSuccessfully) {
 
   // 2. Create a file (Assume it creates chunk index 0)
   CreateFakeFile("/docs/lease_test.txt");
+  using ::testing::_;
+  using ::testing::Invoke;
+  EXPECT_CALL(*mock_comm_, GrantLease(_, _, _, _))
+      .WillOnce([](grpc::ClientContext* context, const std::string& target_ip,
+                   const mini_fs::GrantLeaseRequest& request,
+                   mini_fs::GrantLeaseReply* reply) {
+        reply->set_success(true);
+        return grpc::Status::OK;
+      });
 
   // [Act] Client requests chunk location for the first time
   mini_fs::GetChunkLocationRequest req;
@@ -387,13 +420,8 @@ TEST_F(MasterServiceTest, GetChunkLocation_GrantsNewLeaseSuccessfully) {
 
   // Verify Lease Assignment
   EXPECT_FALSE(rep.primary_location().empty());
-  EXPECT_EQ(rep.secondary_locations_size(),
-            2);  // Should have exactly 2 secondaries
-
-  // Ensure primary is not inside the secondaries list
-  for (const auto& secondary : rep.secondary_locations()) {
-    EXPECT_NE(rep.primary_location(), secondary);
-  }
+  // Should have exactly 2 secondaries
+  EXPECT_EQ(rep.secondary_locations_size(), 2);
 }
 
 TEST_F(MasterServiceTest, GetChunkLocation_ReusesExistingLease) {

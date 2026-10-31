@@ -74,7 +74,9 @@ TEST_F(MasterIntegrationTest, CrashAndRecoverSuccessfully) {
   // ==========================================
   {
     // 重啟時，建構子內部應該會呼叫 wal_manager_->ReplayLogs()
-    mini_fs::Master master_reboot(test_wal_path, false);
+    mini_fs::Master master_reboot(
+        test_wal_path, std::make_unique<GrpcMasterChunkServerCommunicator>(),
+        false);
 
     // 🌟 必須重新 Heartbeat，Master 才會知道這幾台機器還活著
     for (int i = 0; i < 3; ++i) {

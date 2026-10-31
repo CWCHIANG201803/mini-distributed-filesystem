@@ -83,10 +83,12 @@ class Master : public mini_fs::MasterService::Service {
   friend class MasterServiceTest;  // why do we need this?
  public:
   Master(std::unique_ptr<IWALManager> wal_manager,
+         std::unique_ptr<MasterChunkServerCommunicator> cs_comm,
          bool run_background_threads = true,
          uint64_t trash_ttl_seconds =
              mini_fs::constants::master::TRASH_TTL_SECONDS);
   Master(const std::string& wal_path = "/tmp/mini_fs_master.log",
+         std::unique_ptr<MasterChunkServerCommunicator> cs_comm = nullptr,
          bool run_background_threads = true,
          uint64_t trash_ttl_seconds =
              mini_fs::constants::master::TRASH_TTL_SECONDS);
@@ -112,7 +114,7 @@ class Master : public mini_fs::MasterService::Service {
   std::unordered_map<std::string, ChunkServerInfo> chunk_server_info_;
 
   // chunk server communicator
-  std::unique_ptr<GrpcMasterChunkServerCommunicator> cs_comm_;
+  std::unique_ptr<MasterChunkServerCommunicator> cs_comm_;
 
   // key: chunk_handler, val: list of replica locations
   std::unordered_map<std::string, std::vector<std::string>>
