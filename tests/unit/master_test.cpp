@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include "master/iwal_manager.h"
+#include "mocks/mock_master_communicators.h"
 #include "network/i_master_communicator.h"
 #include "utils/logger.h"
 
@@ -101,13 +102,6 @@ files).
 */
 
 namespace mini_fs {
-class MockMasterChunkServerCommunicator : public MasterChunkServerCommunicator {
- public:
-  MOCK_METHOD(grpc::Status, GrantLease,
-              (grpc::ClientContext*, const std::string&,
-               const mini_fs::GrantLeaseRequest&, mini_fs::GrantLeaseReply*),
-              (override));
-};
 class MockWALManager : public IWALManager {
  public:
   MOCK_METHOD(bool, AppendLog, (const mini_fs::WALRecord& record), (override));

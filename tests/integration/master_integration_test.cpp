@@ -8,6 +8,7 @@
 #include <thread>
 #include <vector>
 
+#include "../unit/mocks/mock_master_communicators.h"
 #include "chunkserver/chunkserver.h"
 #include "fs/local_file_system.h"
 #include "master/master.h"
@@ -46,7 +47,18 @@ TEST_F(MasterIntegrationTest, CrashAndRecoverSuccessfully) {
   // [前世] 模擬 Master 第一次啟動並接收寫入
   // ==========================================
   {
-    mini_fs::Master master(test_wal_path);
+    auto mock_comm = std::make_unique<
+        ::testing::NiceMock<MockMasterChunkServerCommunicator>>();
+    ON_CALL(*mock_comm,
+            GrantLease(testing::_, testing::_, testing::_, testing::_))
+        .WillByDefault([](grpc::ClientContext*, const std::string&,
+                          const mini_fs::GrantLeaseRequest&,
+                          mini_fs::GrantLeaseReply* reply) {
+          reply->set_success(true);
+          return grpc::Status::OK;
+        });
+
+    mini_fs::Master master(test_wal_path, std::move(mock_comm), false);
 
     // 🌟 核心修正：手動註冊 3 台 ChunkServer 繞過副本檢查
     for (int i = 0; i < 3; ++i) {
@@ -73,10 +85,20 @@ TEST_F(MasterIntegrationTest, CrashAndRecoverSuccessfully) {
   // [今生] 模擬 Master 斷電後重啟
   // ==========================================
   {
+    auto mock_comm_reboot = std::make_unique<
+        ::testing::NiceMock<MockMasterChunkServerCommunicator>>();
+    ON_CALL(*mock_comm_reboot,
+            GrantLease(testing::_, testing::_, testing::_, testing::_))
+        .WillByDefault([](grpc::ClientContext*, const std::string&,
+                          const mini_fs::GrantLeaseRequest&,
+                          mini_fs::GrantLeaseReply* reply) {
+          reply->set_success(true);
+          return grpc::Status::OK;
+        });
+
     // 重啟時，建構子內部應該會呼叫 wal_manager_->ReplayLogs()
-    mini_fs::Master master_reboot(
-        test_wal_path, std::make_unique<GrpcMasterChunkServerCommunicator>(),
-        false);
+    mini_fs::Master master_reboot(test_wal_path, std::move(mock_comm_reboot),
+                                  false);
 
     // 🌟 必須重新 Heartbeat，Master 才會知道這幾台機器還活著
     for (int i = 0; i < 3; ++i) {
