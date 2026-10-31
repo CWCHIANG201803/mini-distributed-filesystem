@@ -8,11 +8,11 @@
 #include <thread>
 #include <vector>
 
-#include "../unit/mocks/mock_master_communicators.h"
 #include "chunkserver/chunkserver.h"
 #include "fs/local_file_system.h"
 #include "master/master.h"
 #include "master/wal_manager.h"
+#include "mocks/mock_master_communicators.h"
 #include "utils/logger.h"
 
 namespace mini_fs {

@@ -168,7 +168,7 @@ target_link_libraries(mini_fs_unit_tests PRIVATE
     utils_lib
     wal_lib
 )
-target_include_directories(mini_fs_unit_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}" ${CMAKE_CURRENT_SOURCE_DIR}/master ${CMAKE_CURRENT_SOURCE_DIR}/client ${CMAKE_CURRENT_SOURCE_DIR}/chunkserver)
+target_include_directories(mini_fs_unit_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}" ${CMAKE_CURRENT_SOURCE_DIR}/master ${CMAKE_CURRENT_SOURCE_DIR}/client ${CMAKE_CURRENT_SOURCE_DIR}/chunkserver ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 
 # 5. 註冊測試給 CTest (CMake 內建的測試跑者)
 add_test(NAME mini_fs_unit_tests COMMAND mini_fs_unit_tests)
@@ -197,7 +197,7 @@ target_link_libraries(mini_fs_integration_tests
     wal_lib
 )
 
-target_include_directories(mini_fs_integration_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}" ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/master ${CMAKE_CURRENT_SOURCE_DIR}/client ${CMAKE_CURRENT_SOURCE_DIR}/chunkserver)
+target_include_directories(mini_fs_integration_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}" ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/master ${CMAKE_CURRENT_SOURCE_DIR}/client ${CMAKE_CURRENT_SOURCE_DIR}/chunkserver ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 add_test(NAME mini_fs_integration_tests COMMAND mini_fs_integration_tests)
 
 
@@ -222,5 +222,5 @@ target_link_libraries(mini_fs_system_tests
     wal_lib
 )
 
-target_include_directories(mini_fs_system_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}" ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/master ${CMAKE_CURRENT_SOURCE_DIR}/client ${CMAKE_CURRENT_SOURCE_DIR}/chunkserver)
+target_include_directories(mini_fs_system_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}" ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/master ${CMAKE_CURRENT_SOURCE_DIR}/client ${CMAKE_CURRENT_SOURCE_DIR}/chunkserver ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 add_test(NAME mini_fs_system_tests COMMAND mini_fs_system_tests)
