@@ -65,6 +65,14 @@ set(PROTO_HDRS "${CMAKE_CURRENT_BINARY_DIR}/mini_fs.pb.h" "${CMAKE_CURRENT_BINAR
 set(GRPC_SRCS "${CMAKE_CURRENT_BINARY_DIR}/mini_fs.grpc.pb.cc")
 set(GRPC_HDRS "${CMAKE_CURRENT_BINARY_DIR}/mini_fs.grpc.pb.h")
 
+# 🌟 新增這段：對自動生成的 Protobuf 檔案「豁免」 ASan 檢查，避免 ABI 衝突
+if(ENABLE_SANITIZER STREQUAL "address")
+    set_source_files_properties(
+        ${PROTO_SRCS} ${GRPC_SRCS}
+        PROPERTIES COMPILE_FLAGS "-fno-sanitize=address"
+    )
+endif()
+
 # 3. 告訴 CMake 如何把 .proto 編譯成 .cc 和 .h (這段是 gRPC 官方標準寫法)
 add_custom_command(
     OUTPUT ${PROTO_SRCS} ${PROTO_HDRS} ${GRPC_SRCS} ${GRPC_HDRS}
