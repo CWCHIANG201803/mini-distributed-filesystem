@@ -1,7 +1,6 @@
 #include "command_line_interface.h"
 
-using namespace mini_fs;
-
+namespace mini_fs {
 CommandLineInterface::CommandLineInterface(Client& client, std::ostream& out)
     : client_(client), out_(out) {
   // create file
@@ -91,3 +90,4 @@ bool CommandLineInterface::ExecuteLine(const std::string& line) {
 
   return true;  // 預設繼續執行
 }
+}  // namespace mini_fs

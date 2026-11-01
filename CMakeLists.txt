@@ -65,6 +65,14 @@ set(PROTO_HDRS "${CMAKE_CURRENT_BINARY_DIR}/mini_fs.pb.h" "${CMAKE_CURRENT_BINAR
 set(GRPC_SRCS "${CMAKE_CURRENT_BINARY_DIR}/mini_fs.grpc.pb.cc")
 set(GRPC_HDRS "${CMAKE_CURRENT_BINARY_DIR}/mini_fs.grpc.pb.h")
 
+# 🌟 新增這段：對自動生成的 Protobuf 檔案「豁免」 ASan 檢查，避免 ABI 衝突
+if(ENABLE_SANITIZER STREQUAL "address")
+    set_source_files_properties(
+        ${PROTO_SRCS} ${GRPC_SRCS}
+        PROPERTIES COMPILE_FLAGS "-fno-sanitize=address"
+    )
+endif()
+
 # 3. 告訴 CMake 如何把 .proto 編譯成 .cc 和 .h (這段是 gRPC 官方標準寫法)
 add_custom_command(
     OUTPUT ${PROTO_SRCS} ${PROTO_HDRS} ${GRPC_SRCS} ${GRPC_HDRS}
@@ -168,7 +176,7 @@ target_link_libraries(mini_fs_unit_tests PRIVATE
     utils_lib
     wal_lib
 )
-target_include_directories(mini_fs_unit_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}" ${CMAKE_CURRENT_SOURCE_DIR}/master ${CMAKE_CURRENT_SOURCE_DIR}/client ${CMAKE_CURRENT_SOURCE_DIR}/chunkserver)
+target_include_directories(mini_fs_unit_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}" ${CMAKE_CURRENT_SOURCE_DIR}/master ${CMAKE_CURRENT_SOURCE_DIR}/client ${CMAKE_CURRENT_SOURCE_DIR}/chunkserver ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 
 # 5. 註冊測試給 CTest (CMake 內建的測試跑者)
 add_test(NAME mini_fs_unit_tests COMMAND mini_fs_unit_tests)
@@ -197,7 +205,7 @@ target_link_libraries(mini_fs_integration_tests
     wal_lib
 )
 
-target_include_directories(mini_fs_integration_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}" ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/master ${CMAKE_CURRENT_SOURCE_DIR}/client ${CMAKE_CURRENT_SOURCE_DIR}/chunkserver)
+target_include_directories(mini_fs_integration_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}" ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/master ${CMAKE_CURRENT_SOURCE_DIR}/client ${CMAKE_CURRENT_SOURCE_DIR}/chunkserver ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 add_test(NAME mini_fs_integration_tests COMMAND mini_fs_integration_tests)
 
 
@@ -222,5 +230,5 @@ target_link_libraries(mini_fs_system_tests
     wal_lib
 )
 
-target_include_directories(mini_fs_system_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}" ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/master ${CMAKE_CURRENT_SOURCE_DIR}/client ${CMAKE_CURRENT_SOURCE_DIR}/chunkserver)
+target_include_directories(mini_fs_system_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}" ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/master ${CMAKE_CURRENT_SOURCE_DIR}/client ${CMAKE_CURRENT_SOURCE_DIR}/chunkserver ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 add_test(NAME mini_fs_system_tests COMMAND mini_fs_system_tests)

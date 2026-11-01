@@ -31,9 +31,9 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
-namespace fs = std::filesystem;
 
 namespace mini_fs {
+namespace fs = std::filesystem;
 
 class WALManagerTest : public ::testing::Test {
  protected:

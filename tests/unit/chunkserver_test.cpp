@@ -272,15 +272,22 @@ class ChunkServerWriteTest : public ::testing::Test {
   std::shared_ptr<MockFileSystem> mock_fs_;
   std::unique_ptr<ChunkServer> chunk_server_;
 
+  std::chrono::steady_clock::time_point fake_now_;
+
   void SetUp() override {
     mock_fs_ = std::make_shared<MockFileSystem>();
+    fake_now_ = std::chrono::steady_clock::now();
+
+    auto mock_time_provider = [this]() { return fake_now_; };
 
     // 把假硬碟注入給 ChunkServer！完全不碰真實硬碟！
     chunk_server_ = std::make_unique<ChunkServer>(
         std::make_unique<MockChunkServerMasterCommunicator>(),
         std::make_unique<MockChunkServerPeerCommunicator>(),
-        "192.168.1.100:50051", mock_fs_);
+        "192.168.1.100:50051", mock_fs_, mock_time_provider);
   }
+
+  void FastForwardTime(std::chrono::seconds sec) { fake_now_ += sec; }
 };
 
 TEST_F(ChunkServerWriteTest, WriteNewChunkSuccessfully) {
@@ -313,6 +320,17 @@ TEST_F(ChunkServerWriteTest, WriteNewChunkSuccessfully) {
   chunk_server_->PushDataInternal(mock_reader, &push_rep);
   EXPECT_TRUE(push_rep.success());
 
+  // 🌟 補上這段：先發給自己一個租約，假裝 Master 剛授權給我
+  mini_fs::GrantLeaseRequest lease_req;
+  lease_req.set_chunk_handle("chunk-1001");  // 假設你要寫入的 chunk 是這個
+  lease_req.set_lease_duration_seconds(60);
+  mini_fs::GrantLeaseReply lease_rep;
+  grpc::ServerContext lease_context;
+
+  // 直接呼叫 ChunkServer 的 RPC Handler
+  chunk_server_->GrantLease(&lease_context, &lease_req, &lease_rep);
+  ASSERT_TRUE(lease_rep.success());
+
   // stage 2 : write data to replica
   ::grpc::ServerContext context;
   mini_fs::WriteChunkRequest write_req;
@@ -329,6 +347,66 @@ TEST_F(ChunkServerWriteTest, WriteNewChunkSuccessfully) {
   EXPECT_TRUE(status.ok());
   EXPECT_TRUE(write_rep.success());
   EXPECT_EQ(write_rep.bytes_written(), write_string_bytes);
+}
+
+// ===================================================================
+// Test: ChunkServer rejects write when local lease expires (Split-Brain
+// Prevention)
+// ===================================================================
+TEST_F(ChunkServerWriteTest, WriteRejectedWhenLocalLeaseExpires) {
+  // [Arrange]
+  std::string chunk_handle = "chunk-expire-999";
+  std::string data_id = "test-uuid-expire";
+
+  // 1. 把資料放進 Staging Buffer (資料流成功)
+  mini_fs::PushDataRequest push_req;
+  push_req.set_chunk_handle(chunk_handle);
+  push_req.set_data_id(data_id);
+  push_req.set_data("Late data");
+  mini_fs::PushDataReply push_rep;
+
+  bool has_read = false;
+  auto mock_reader = [&](mini_fs::PushDataRequest* out_req) {
+    if (!has_read) {
+      *out_req = push_req;
+      has_read = true;
+      return true;
+    }
+    return false;
+  };
+  chunk_server_->PushDataInternal(mock_reader, &push_rep);
+  ASSERT_TRUE(push_rep.success());
+
+  // 2. 🌟 關鍵：Master 發放了一個「只有 1 秒鐘」的超短租約
+  mini_fs::GrantLeaseRequest lease_req;
+  lease_req.set_chunk_handle(chunk_handle);
+  lease_req.set_lease_duration_seconds(1);  // TTL = 1s
+  mini_fs::GrantLeaseReply lease_rep;
+  grpc::ServerContext lease_context;
+
+  chunk_server_->GrantLease(&lease_context, &lease_req, &lease_rep);
+
+  ASSERT_TRUE(lease_rep.success());
+
+  // 3. 模擬網路斷線/時間流逝 (等待 1.5 秒，確保租約過期)
+  FastForwardTime(std::chrono::seconds(15));
+
+  // [Act]
+  // Client 拿著舊資訊跑來寫入
+  ::grpc::ServerContext context;
+  mini_fs::WriteChunkRequest write_req;
+  write_req.set_chunk_handle(chunk_handle);
+  write_req.set_data_id(data_id);
+  write_req.set_offset(0);
+  mini_fs::WriteChunkReply write_rep;
+
+  ::grpc::Status status =
+      chunk_server_->WriteChunk(&context, &write_req, &write_rep);
+
+  // [Assert]
+  // 必須被 ChunkServer 的 Lease Guard 無情拒絕！
+  EXPECT_FALSE(status.ok());
+  EXPECT_EQ(status.error_code(), ::grpc::StatusCode::PERMISSION_DENIED);
 }
 
 class ChunkServerReadTest : public ::testing::Test {

@@ -4,11 +4,9 @@
 
 #include "utils/logger.h"
 
-using namespace mini_fs;
-
+namespace mini_fs {
 namespace fs = std::filesystem;
 
-namespace mini_fs {
 NamespaceManager::NamespaceManager() {
   root_ = std::make_unique<MetadataNode>();
   root_->type = NodeType::DIRECTORY;

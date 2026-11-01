@@ -4,6 +4,7 @@
 #include <grpcpp/grpcpp.h>
 
 #include <condition_variable>
+#include <functional>  // 引入 function
 #include <memory>
 #include <stop_token>
 #include <thread>
@@ -14,12 +15,14 @@
 #include "staging_buffer.h"
 
 namespace mini_fs {
+using TimeProvider = std::function<std::chrono::steady_clock::time_point()>;
+
 class ChunkServer : public mini_fs::ChunkServerService::Service {
  public:
   ChunkServer(std::unique_ptr<ChunkServerMasterCommunicator> master_comm,
               std::unique_ptr<ChunkServerPeerCommunicator> peer_comm,
-              const std::string& serverAddress,
-              std::shared_ptr<IFileSystem> fs);
+              const std::string& serverAddress, std::shared_ptr<IFileSystem> fs,
+              TimeProvider time_provider = std::chrono::steady_clock::now);
   ~ChunkServer() = default;  // RAII 自動接管
   void Start();
   bool SendHeartbeatOnce();
@@ -35,6 +38,10 @@ class ChunkServer : public mini_fs::ChunkServerService::Service {
       ::grpc::ServerReader<::mini_fs::PushDataRequest>* reader,
       ::mini_fs::PushDataReply* response) override;
 
+  ::grpc::Status GrantLease(::grpc::ServerContext* context,
+                            const ::mini_fs::GrantLeaseRequest* request,
+                            ::mini_fs::GrantLeaseReply* response) override;
+
   ::grpc::Status PushDataInternal(
       std::function<bool(mini_fs::PushDataRequest*)> read_next,
       ::mini_fs::PushDataReply* response);
@@ -48,10 +55,14 @@ class ChunkServer : public mini_fs::ChunkServerService::Service {
   std::unique_ptr<ChunkServerMasterCommunicator> master_comm_;
   StagingBuffer stag_buffer_;
   std::unique_ptr<ChunkServerPeerCommunicator> peer_comm_;
+  std::unordered_map<std::string, std::chrono::steady_clock::time_point>
+      active_primary_leases_;
+  mutable std::shared_mutex lease_mtx_;
 
   std::condition_variable_any cv_heartbeat_;
   mutable std::mutex heartbeat_mutex_;
   std::jthread heartbeat_thread_;
+  TimeProvider time_provider_;
 };
 
 }  // namespace mini_fs

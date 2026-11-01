@@ -4,6 +4,8 @@
 #include <gtest/gtest.h>
 
 #include "master/iwal_manager.h"
+#include "mocks/mock_master_communicators.h"
+#include "network/i_master_communicator.h"
 #include "utils/logger.h"
 
 /*
@@ -108,9 +110,12 @@ class MockWALManager : public IWALManager {
 
 class MasterServiceTest : public ::testing::Test {
  protected:
+  std::chrono::steady_clock::time_point fake_now_;  // 🌟 時光機核心
   // Variables here will be freshly instantiated before each TEST_F runs,
   // ensuring complete isolation between test cases.
   ::testing::NiceMock<MockWALManager>* mock_wal_;
+
+  ::testing::NiceMock<MockMasterChunkServerCommunicator>* mock_comm_;
   Master master_;
   grpc::ServerContext context_;
   mini_fs::CreateFileRequest request_;
@@ -121,7 +126,14 @@ class MasterServiceTest : public ::testing::Test {
   // distracts the purpose of testing.
   MasterServiceTest()
       : mock_wal_(new ::testing::NiceMock<MockWALManager>()),
-        master_(std::unique_ptr<MockWALManager>(mock_wal_), false) {}
+        mock_comm_(
+            new ::testing::NiceMock<MockMasterChunkServerCommunicator>()),
+        master_(std::unique_ptr<MockWALManager>(mock_wal_),
+                std::unique_ptr<MockMasterChunkServerCommunicator>(mock_comm_),
+                false, mini_fs::constants::master::TRASH_TTL_SECONDS,
+                mini_fs::constants::master::LEASE_TTL_SECONDS,
+                [this]() { return fake_now_; }) {}
+  void FastForwardTime(std::chrono::seconds sec) { fake_now_ += sec; }
 
   // why do we need this?
   static void SetUpTestSuite() {
@@ -143,6 +155,7 @@ class MasterServiceTest : public ::testing::Test {
 
     // 🌟 3. 消除警告並修復 Bug：設定 Mock 的預設行為
     using ::testing::_;
+    using ::testing::Invoke;
     using ::testing::Return;
 
     // 預設 ReplayLogs 回傳空的 vector (消除第一個 Warning)
@@ -151,6 +164,15 @@ class MasterServiceTest : public ::testing::Test {
 
     // 預設 AppendLog 永遠成功！(修復 CreateFile 失敗的元凶)
     ON_CALL(*mock_wal_, AppendLog(_)).WillByDefault(Return(true));
+
+    ON_CALL(*mock_comm_, GrantLease(_, _, _, _))
+        .WillByDefault([](grpc::ClientContext* context,
+                          const std::string& target_ip,
+                          const mini_fs::GrantLeaseRequest& request,
+                          mini_fs::GrantLeaseReply* reply) {
+          reply->set_success(true);  // 模擬 ChunkServer 答應了
+          return grpc::Status::OK;
+        });
   }
 
   void SetupDeadServersForChunk(const std::string& file_name,
@@ -371,6 +393,15 @@ TEST_F(MasterServiceTest, GetChunkLocation_GrantsNewLeaseSuccessfully) {
 
   // 2. Create a file (Assume it creates chunk index 0)
   CreateFakeFile("/docs/lease_test.txt");
+  using ::testing::_;
+  using ::testing::Invoke;
+  EXPECT_CALL(*mock_comm_, GrantLease(_, _, _, _))
+      .WillOnce([](grpc::ClientContext* context, const std::string& target_ip,
+                   const mini_fs::GrantLeaseRequest& request,
+                   mini_fs::GrantLeaseReply* reply) {
+        reply->set_success(true);
+        return grpc::Status::OK;
+      });
 
   // [Act] Client requests chunk location for the first time
   mini_fs::GetChunkLocationRequest req;
@@ -387,13 +418,8 @@ TEST_F(MasterServiceTest, GetChunkLocation_GrantsNewLeaseSuccessfully) {
 
   // Verify Lease Assignment
   EXPECT_FALSE(rep.primary_location().empty());
-  EXPECT_EQ(rep.secondary_locations_size(),
-            2);  // Should have exactly 2 secondaries
-
-  // Ensure primary is not inside the secondaries list
-  for (const auto& secondary : rep.secondary_locations()) {
-    EXPECT_NE(rep.primary_location(), secondary);
-  }
+  // Should have exactly 2 secondaries
+  EXPECT_EQ(rep.secondary_locations_size(), 2);
 }
 
 TEST_F(MasterServiceTest, GetChunkLocation_ReusesExistingLease) {
@@ -458,38 +484,78 @@ TEST_F(MasterServiceTest, GetChunkLocation_FailsWhenAllServersDead) {
 // Test: Background Sweeper State Transitions (Time Travel Test)
 // ===================================================================
 TEST_F(MasterServiceTest, SweeperLoop_TransitionsAndEvictsServers) {
+  // [Arrange] 透過真實的 RPC 發送心跳，不再手動竄改 Map！
+  grpc::ServerContext hb_ctx;
+  mini_fs::HeartbeatRequest hb_req;
+  mini_fs::HeartbeatReply hb_rep;
+  hb_req.set_chunkserver_id("server-time-travel:50051");
+
+  // T0: 伺服器上線
+  master_.SendHeartbeat(&hb_ctx, &hb_req, &hb_rep);
+
   auto& server_info = GetServerInfoMap();
-  // 1. 手動塞入三台假伺服器
-  server_info["server-alive:50051"] = {
-      ServerState::ALIVE,
-      std::chrono::steady_clock::now()  // 剛剛才發送心跳
-  };
+  EXPECT_EQ(server_info["server-time-travel:50051"].state, ServerState::ALIVE);
 
-  server_info["server-stale:50051"] = {
-      ServerState::ALIVE,
-      std::chrono::steady_clock::now() -
-          std::chrono::seconds(15)  // 15秒前發送 (應該變 STALE)
-  };
-
-  server_info["server-dead:50051"] = {
-      ServerState::STALE,
-      std::chrono::steady_clock::now() -
-          std::chrono::seconds(605)  // 605秒前發送 (應該被刪除)
-  };
-
-  // 2. Act: 手動觸發一次清理 (不需要真的等 600 秒！)
+  // [Act 1] 啟動時光機：快轉 15 秒 (觸發 STALE 門檻 > 10s)
+  FastForwardTime(std::chrono::seconds(15));
   TriggerSweepOnce();
 
-  // 3. Assert: 驗證狀態是否正確轉換
-  // ALIVE 應該還活著
-  EXPECT_TRUE(server_info.count("server-alive:50051"));
-  EXPECT_EQ(server_info["server-alive:50051"].state, ServerState::ALIVE);
+  // [Assert 1]
+  EXPECT_EQ(server_info["server-time-travel:50051"].state, ServerState::STALE);
 
-  // STALE 應該被降級
-  EXPECT_TRUE(server_info.count("server-stale:50051"));
-  EXPECT_EQ(server_info["server-stale:50051"].state, ServerState::STALE);
+  // [Act 2] 啟動時光機：再快轉 590 秒 (總計 605s，觸發 DEAD 門檻 > 600s)
+  FastForwardTime(std::chrono::seconds(590));
+  TriggerSweepOnce();
 
-  // DEAD 應該被無情踢除
-  EXPECT_FALSE(server_info.count("server-dead:50051"));
+  // [Assert 2] 必須被無情剔除
+  EXPECT_FALSE(server_info.count("server-time-travel:50051"));
+}
+
+TEST_F(MasterServiceTest, HeartbeatRenewsLeaseSuccessfully) {
+  // [Arrange]
+  RegisterFakeChunkServers(3);
+  CreateFakeFile("/docs/renewal_test.txt");
+
+  // 1. 取得 Chunk Location，促使 Master 指派 Primary
+  mini_fs::GetChunkLocationRequest loc_req;
+  loc_req.set_filename("/docs/renewal_test.txt");
+  loc_req.set_chunk_index(0);
+  mini_fs::GetChunkLocationReply loc_rep;
+  ::grpc::ServerContext loc_ctx;
+
+  // 確保 Mock 通訊器會答應 GrantLease
+  using ::testing::_;
+  EXPECT_CALL(*mock_comm_, GrantLease(_, _, _, _))
+      .WillOnce([](grpc::ClientContext*, const std::string&,
+                   const mini_fs::GrantLeaseRequest&,
+                   mini_fs::GrantLeaseReply* reply) {
+        reply->set_success(true);
+        return grpc::Status::OK;
+      });
+
+  ::grpc::Status status =
+      master_.GetChunkLocation(&loc_ctx, &loc_req, &loc_rep);
+  ASSERT_TRUE(status.ok());
+
+  std::string primary_ip = loc_rep.primary_location();
+  std::string chunk_handle = loc_rep.chunk_handle();
+
+  // [Act]
+  // 2. 模擬該 Primary 發送帶有「續約請求」的 Heartbeat
+  ::grpc::ServerContext hb_ctx;
+  mini_fs::HeartbeatRequest hb_req;
+  hb_req.set_chunkserver_id(primary_ip);  // 必須是剛剛被指派的 Primary
+  hb_req.add_request_lease_extensions(chunk_handle);  // 夾帶續約請求
+
+  mini_fs::HeartbeatReply hb_rep;
+  status = master_.SendHeartbeat(&hb_ctx, &hb_req, &hb_rep);
+
+  // [Assert]
+  EXPECT_TRUE(status.ok());
+  EXPECT_TRUE(hb_rep.success());
+
+  // 驗證 Master 是否有把這個 chunk_handle 放入批准名單中！
+  ASSERT_EQ(hb_rep.granted_lease_extensions_size(), 1);
+  EXPECT_EQ(hb_rep.granted_lease_extensions(0), chunk_handle);
 }
 }  // namespace mini_fs

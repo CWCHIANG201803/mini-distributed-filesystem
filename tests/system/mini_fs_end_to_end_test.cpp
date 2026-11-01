@@ -82,8 +82,9 @@ class MiniFSEndToEndTest : public ::testing::Test {
       std::filesystem::remove(master_wal_path_);
     }
     uint64_t trash_ttl_seconds = 2;
-    master_service_ =
-        std::make_unique<Master>(master_wal_path_, true, trash_ttl_seconds);
+    master_service_ = std::make_unique<Master>(
+        master_wal_path_, std::make_unique<GrpcMasterChunkServerCommunicator>(),
+        true, trash_ttl_seconds);
     grpc::ServerBuilder master_builder;
     master_builder.AddListeningPort("127.0.0.1:50051",
                                     grpc::InsecureServerCredentials());

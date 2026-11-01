@@ -1,17 +1,24 @@
 #include "master.h"
 
+#include <random>
 #include <thread>
 
+#include "network/master_communicator.h"
 #include "utils/logger.h"
 #include "utils/utils.h"
 
-using namespace mini_fs;
+namespace mini_fs {
 
 Master::Master(std::unique_ptr<IWALManager> wal_manager,
-               bool run_background_threads, uint64_t trash_ttl_seconds)
+               std::unique_ptr<MasterChunkServerCommunicator> cs_comm,
+               bool run_background_threads, uint64_t trash_ttl_seconds,
+               uint64_t lease_ttl_seconds, TimeProvider time_provider)
     : wal_manager_(std::move(wal_manager)),
+      cs_comm_(std::move(cs_comm)),
       run_background_threads_(run_background_threads),
-      trash_ttl_seconds_(trash_ttl_seconds) {
+      trash_ttl_seconds_(trash_ttl_seconds),
+      lease_ttl_seconds_(lease_ttl_seconds),
+      time_provider_(std::move(time_provider)) {
   LOG_INFO("[Master] Init the master");
   root_ = std::make_unique<MetadataNode>();
   root_->type = NodeType::DIRECTORY;
@@ -53,9 +60,14 @@ Master::Master(std::unique_ptr<IWALManager> wal_manager,
 }
 
 mini_fs::Master::Master(const std::string& wal_path,
-                        bool run_background_threads, uint64_t trash_ttl_seconds)
-    : Master(std::make_unique<WALManager>(wal_path), run_background_threads,
-             trash_ttl_seconds) {}
+                        std::unique_ptr<MasterChunkServerCommunicator> cs_comm,
+                        bool run_background_threads, uint64_t trash_ttl_seconds,
+                        uint64_t lease_ttl_seconds, TimeProvider time_provider)
+    : Master(std::make_unique<WALManager>(wal_path),
+             cs_comm ? std::move(cs_comm)
+                     : std::make_unique<GrpcMasterChunkServerCommunicator>(),
+             run_background_threads, trash_ttl_seconds, lease_ttl_seconds,
+             time_provider) {}
 
 void Master::SweeperLoop(std::stop_token stop_token) {
   // const uint64_t TTL_SECONDS = 60;
@@ -95,7 +107,7 @@ void Master::SweeperLoop(std::stop_token stop_token) {
 
 void Master::SweepOnce() {
   std::unique_lock<std::shared_mutex> lock(mtx_);
-  auto now = std::chrono::steady_clock::now();  // 提取到迴圈外，效能更好
+  auto now = time_provider_();  // 提取到迴圈外，效能更好
 
   for (auto it = chunk_server_info_.begin(); it != chunk_server_info_.end();) {
     auto& info = it->second;
@@ -126,15 +138,13 @@ void Master::SweepOnce() {
   // the request comes from the chunk server
   {
     std::unique_lock<std::shared_mutex> lock(mtx_);
-    chunk_server_info_[server_id].last_heartbeat =
-        std::chrono::steady_clock::now();
+    chunk_server_info_[server_id].last_heartbeat = time_provider_();
     chunk_server_info_[server_id].state = ServerState::ALIVE;
     chunk_server_info_[server_id].total_space = request->total_space();
     chunk_server_info_[server_id].used_space = request->used_space();
   }
 
   LOG_INFO("Received heartbeat from " << server_id);
-  response->set_success(true);
 
   {  // padding the result to the reply package
     std::unique_lock<std::shared_mutex> lock(mtx_);
@@ -148,6 +158,24 @@ void Master::SweepOnce() {
       count++;
     }
   }
+
+  // lease extension
+  {
+    std::unique_lock<std::shared_mutex> lock(mtx_);
+    for (auto chunk : request->request_lease_extensions()) {
+      auto it = chunk_leases_.find(chunk);
+      if (it != chunk_leases_.end()) {
+        if (it->second.primary != request->chunkserver_id()) {
+          continue;
+        }
+        it->second.expiration_time =
+            time_provider_() +
+            std::chrono::seconds(lease_ttl_seconds_);  // expiration time
+        response->add_granted_lease_extensions(chunk);
+      }
+    }
+  }
+  response->set_success(true);
 
   return ::grpc::Status::OK;
 }
@@ -222,7 +250,7 @@ void Master::SweepOnce() {
     }
     record.set_timestamp(static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch())
+            time_provider_().time_since_epoch())
             .count()));
     if (!wal_manager_->AppendLog(record)) {
       return ::grpc::Status(grpc::StatusCode::INTERNAL, "The disk is full");
@@ -276,6 +304,10 @@ void Master::SweepOnce() {
     ::grpc::ServerContext* context,
     const ::mini_fs::GetChunkLocationRequest* request,
     ::mini_fs::GetChunkLocationReply* response) {
+  std::string chunk_handle;
+  std::string chosen_primary;
+  std::vector<std::string> secondaries;
+  bool needs_new_lease = false;
   {
     /*
     The giant lock is expedient solution where performance is not considered.
@@ -297,45 +329,81 @@ void Master::SweepOnce() {
       return ::grpc::Status(::grpc::StatusCode::OUT_OF_RANGE,
                             "The chunk index is out of range");
     }
-    std::string chunk_handle = node->chunk_handles[request->chunk_index()];
+    chunk_handle = node->chunk_handles[request->chunk_index()];
     response->set_chunk_handle(chunk_handle);
 
-    // now, let's check the lease info
-    // either no lease or lease is expired
-    if (!chunk_leases_.count(chunk_handle) ||
-        std::chrono::steady_clock::now() >
-            chunk_leases_[chunk_handle].expiration_time) {
-      std::vector<std::string> alive_servers;
-      for (const std::string& location :
-           chunk_handler_replica_map_[chunk_handle]) {
-        if (chunk_server_info_[location].state == ServerState::ALIVE) {
-          alive_servers.push_back(location);
-        }
+    if (chunk_leases_.count(chunk_handle) &&
+        time_provider_() <= chunk_leases_[chunk_handle].expiration_time) {
+      const auto& lease_info = chunk_leases_[chunk_handle];
+      response->set_chunk_handle(chunk_handle);
+      response->set_primary_location(lease_info.primary);
+      for (const auto& sec : lease_info.secondaries) {
+        response->add_secondary_locations(sec);
       }
-
-      if (alive_servers.empty()) {
-        return ::grpc::Status(::grpc::StatusCode::UNAVAILABLE,
-                              "There is no server alive");
-      }
-
-      // Why picking the last alive server as primary?
-      // It is expedient; the rule will be refined later
-      chunk_leases_[chunk_handle].primary = alive_servers.back();
-      alive_servers.pop_back();
-      chunk_leases_[chunk_handle].secondaries =
-          std::move(alive_servers);  // secondary
-      chunk_leases_[chunk_handle].expiration_time =
-          std::chrono::steady_clock::now() +
-          std::chrono::seconds(60);  // expiration time
+      response->set_success(true);
+      return ::grpc::Status::OK;
     }
 
-    // why do we use const reference here?
-    // The result is a pair of vector and string, which takes some memory usage
-    // For performance, use const reference to avoid deep copy!
-    const auto& lease_info = chunk_leases_[chunk_handle];
-    response->set_primary_location(lease_info.primary);
-    for (const std::string& secondary_ip : lease_info.secondaries) {
-      response->add_secondary_locations(secondary_ip);
+    std::vector<std::string> alive_servers;
+    for (const std::string& location :
+         chunk_handler_replica_map_[chunk_handle]) {
+      if (chunk_server_info_[location].state == ServerState::ALIVE) {
+        alive_servers.push_back(location);
+      }
+    }
+
+    if (alive_servers.empty()) {
+      return ::grpc::Status(::grpc::StatusCode::UNAVAILABLE,
+                            "There is no server alive");
+    }
+
+    size_t chosen_idx = 0;
+    {
+      std::random_device rd;
+      std::mt19937 gen(rd());
+      std::uniform_int_distribution<size_t> dist(0, alive_servers.size() - 1);
+      chosen_idx = dist(gen);
+    }
+
+    chosen_primary = alive_servers[chosen_idx];
+    alive_servers.erase(alive_servers.begin() + chosen_idx);
+    secondaries = std::move(alive_servers);
+    needs_new_lease = true;
+
+  }  // unlock
+
+  if (needs_new_lease) {
+    LOG_INFO("Assigning new primary for " << chunk_handle << " to "
+                                          << chosen_primary);
+
+    // 呼叫輔助函數，建立 stub 並發送 GrantLease RPC
+    bool grant_success =
+        SendGrantLeaseRPC(chosen_primary, chunk_handle, lease_ttl_seconds_);
+
+    if (!grant_success) {
+      // 如果這台突然連不上，我們應該回傳錯誤，讓 Client 稍後重試
+      return ::grpc::Status(::grpc::StatusCode::UNAVAILABLE,
+                            "Failed to grant lease to primary");
+    }
+
+    // ==========================================
+    // 階段 3：重新上鎖，寫入成功狀態
+    // ==========================================
+    {
+      std::unique_lock<std::shared_mutex> lock(mtx_);
+      // 寫入 chunk_leases_ (注意：正式環境要再 double-check
+      // 這段時間內有沒有被別人更新過)
+      chunk_leases_[chunk_handle].primary = chosen_primary;
+      chunk_leases_[chunk_handle].secondaries = secondaries;
+      chunk_leases_[chunk_handle].expiration_time =
+          time_provider_() + std::chrono::seconds(lease_ttl_seconds_);
+    }
+
+    // 填寫 response 準備回傳給 Client
+    response->set_chunk_handle(chunk_handle);
+    response->set_primary_location(chosen_primary);
+    for (const auto& sec : secondaries) {
+      response->add_secondary_locations(sec);
     }
   }
 
@@ -355,3 +423,38 @@ std::vector<std::string> Master::GetAliveServers(
 
   return alive_servers;
 }
+
+// 在 master.cpp 裡面
+bool Master::SendGrantLeaseRPC(const std::string& target_ip,
+                               const std::string& chunk_handle,
+                               int lease_duration_seconds) {
+  mini_fs::GrantLeaseRequest request;
+  request.set_chunk_handle(chunk_handle);
+  request.set_lease_duration_seconds(lease_duration_seconds);
+
+  mini_fs::GrantLeaseReply reply;
+  grpc::ClientContext context;
+
+  // 業務邏輯歸 Master 管：設定 2 秒 Timeout
+  context.set_deadline(std::chrono::system_clock::now() +
+                       std::chrono::seconds(2));
+
+  // 透過乾淨的介面呼叫
+  grpc::Status status =
+      cs_comm_->GrantLease(&context, target_ip, request, &reply);
+
+  if (!status.ok()) {
+    LOG_ERROR("GrantLease RPC to "
+              << target_ip << " failed. Error: " << status.error_message());
+    return false;
+  }
+
+  if (!reply.success()) {
+    LOG_ERROR("ChunkServer " << target_ip << " rejected GrantLease.");
+    return false;
+  }
+
+  return true;
+}
+
+}  // namespace mini_fs

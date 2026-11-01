@@ -4,8 +4,7 @@
 #include <boost/uuid/uuid_generators.hpp>
 #include <boost/uuid/uuid_io.hpp>
 
-namespace mini_fs {
-namespace utils {
+namespace mini_fs::utils {
 
 std::string GenerateDataID() {
   static boost::uuids::random_generator gen;
@@ -35,5 +34,4 @@ std::chrono::seconds UpdateSleepDuration(uint64_t next_expiry,
   return sleep_duration;
 }
 
-}  // namespace utils
-}  // namespace mini_fs
+}  // namespace mini_fs::utils

@@ -74,8 +74,8 @@ into human-readable JSON via stdout for deep log auditing.
 ================================================================================
 */
 
+namespace mini_fs {
 namespace fs = std::filesystem;
-using namespace mini_fs;
 
 WALManager::WALManager(const std::string& log_file_path)
     : log_file_(EnsureDirAndReturnPath(log_file_path),
@@ -102,7 +102,9 @@ bool WALManager::AppendLog(const WALRecord& record) {
   }
 
   std::string serialized_data;
-  record.SerializeToString(&serialized_data);
+  if (!record.SerializeToString(&serialized_data)) {
+    return false;
+  }
 
   uint32_t length = serialized_data.size();
   uint64_t current_lsn = next_lsn_++;
@@ -167,8 +169,11 @@ std::vector<WALRecord> WALManager::ReplayLogs() {
     }
 
     WALRecord record;
-    record.ParseFromString(buffer);
+    if (!record.ParseFromString(buffer)) {
+      return {};
+    }
     result.push_back(record);
   }
   return result;
 }
+}  // namespace mini_fs

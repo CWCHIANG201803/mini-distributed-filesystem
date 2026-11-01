@@ -10,8 +10,7 @@
 #include "utils/logger.h"
 #include "utils/utils.h"
 
-using namespace mini_fs;
-
+namespace mini_fs {
 Client::Client(std::unique_ptr<ClientMasterCommunicator> master_comm,
                std::unique_ptr<ClientChunkServerCommunicator> cs_comm,
                const std::string& clientAddress, int retry_delay_ms)
@@ -365,3 +364,4 @@ bool Client::InternalSendWriteCommand(
 
   return ::grpc::Status(::grpc::StatusCode::NOT_FOUND, "Unable to read file");
 }
+}  // namespace mini_fs

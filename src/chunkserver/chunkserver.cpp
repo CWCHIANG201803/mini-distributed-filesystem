@@ -10,11 +10,13 @@ namespace mini_fs {
 ChunkServer::ChunkServer(
     std::unique_ptr<ChunkServerMasterCommunicator> master_comm,
     std::unique_ptr<ChunkServerPeerCommunicator> peer_comm,
-    const std::string& serverAddress, std::shared_ptr<IFileSystem> fs)
+    const std::string& serverAddress, std::shared_ptr<IFileSystem> fs,
+    TimeProvider time_provider)
     : master_comm_(std::move(master_comm)),
       peer_comm_(std::move(peer_comm)),
       serverAddress_(serverAddress),
-      fs_(fs) {
+      fs_(fs),
+      time_provider_(std::move(time_provider)) {
   LOG_INFO("[ChunkServer] Init the chunk server " << serverAddress_);
 }
 
@@ -24,6 +26,11 @@ bool ChunkServer::SendHeartbeatOnce() {
   req.set_chunkserver_id(serverAddress_);
 
   mini_fs::HeartbeatReply rep;
+
+  for (auto active_primary_lease : active_primary_leases_) {
+    req.add_request_lease_extensions(active_primary_lease.first);
+  }
+
   ::grpc::Status status = master_comm_->SendHeartbeat(&context, req, &rep);
   if (!status.ok()) {
     LOG_INFO("[ChunkServer] Fail to connect to the master! Retrying in 5s...");
@@ -40,6 +47,23 @@ bool ChunkServer::SendHeartbeatOnce() {
     for (int i = 0; i < rep.orphan_chunks_size(); i++) {
       const std::string orphan_handle = rep.orphan_chunks(i);
       fs_->DeleteChunk(orphan_handle);
+    }
+  }
+
+  {
+    // create a new unordered_map and later exchange!
+    std::unordered_map<std::string, std::chrono::steady_clock::time_point>
+        next_leases;
+    auto new_expire_time =
+        std::chrono::steady_clock::now() + std::chrono::seconds(60);
+
+    for (const auto& granted_chunk : rep.granted_lease_extensions()) {
+      next_leases[granted_chunk] = new_expire_time;
+    }
+
+    {
+      std::unique_lock<std::shared_mutex> lock(lease_mtx_);
+      active_primary_leases_ = std::move(next_leases);
     }
   }
 
@@ -72,6 +96,35 @@ void ChunkServer::HeartbeatLoop(std::stop_token stop_token) {
 
 void ChunkServer::Stop() { heartbeat_thread_.request_stop(); }
 
+::grpc::Status ChunkServer::GrantLease(
+    ::grpc::ServerContext* context, const ::mini_fs::GrantLeaseRequest* request,
+    ::mini_fs::GrantLeaseReply* response) {
+  std::string chunk_handle = request->chunk_handle();
+  int32_t duration_sec = request->lease_duration_seconds();
+
+  // 檢查 input 是否有效 (防呆)
+  if (chunk_handle.empty() || duration_sec <= 0) {
+    response->set_success(false);
+    return ::grpc::Status(::grpc::StatusCode::INVALID_ARGUMENT,
+                          "Invalid lease request");
+  }
+
+  {
+    std::unique_lock<std::shared_mutex> lock(lease_mtx_);
+    auto local_expiration =
+        time_provider_() + std::chrono::seconds(duration_sec);
+
+    active_primary_leases_[chunk_handle] = local_expiration;
+  }
+
+  LOG_INFO("[ChunkServer] Successfully granted Primary lease for chunk: "
+           << chunk_handle);
+
+  // 🌟 這裡設為 true，測試就會綠燈了！
+  response->set_success(true);
+  return ::grpc::Status::OK;
+}
+
 ::grpc::Status ChunkServer::WriteChunk(
     ::grpc::ServerContext* context, const ::mini_fs::WriteChunkRequest* request,
     ::mini_fs::WriteChunkReply* response) {
@@ -84,6 +137,22 @@ void ChunkServer::Stop() { heartbeat_thread_.request_stop(); }
   }
 
   std::string chunk_handle = request->chunk_handle();
+
+  {
+    std::shared_lock<std::shared_mutex> lock(lease_mtx_);
+    auto it = active_primary_leases_.find(chunk_handle);
+    if (it == active_primary_leases_.end() || time_provider_() >= it->second) {
+      // the chunk by the client is not granted by the
+      // master or expired.
+      LOG_ERROR("Rejecting write for " << chunk_handle
+                                       << " - Not primary or lease expired.");
+
+      // 回傳 PERMISSION_DENIED 或 UNAVAILABLE，強制 Client 放棄這次寫入
+      return ::grpc::Status(::grpc::StatusCode::PERMISSION_DENIED,
+                            "Not the active primary or lease expired");
+    }
+  }
+
   // 呼叫介面，不用管底層怎麼實作！
   bool success =
       fs_->WriteFile(chunk_handle, request->offset(), staged_data_opt.value());

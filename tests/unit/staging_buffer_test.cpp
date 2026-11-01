@@ -6,6 +6,8 @@
 #include <thread>
 #include <vector>
 
+namespace mini_fs {
+
 class StagingBufferTest : public ::testing::Test {
  protected:
   mini_fs::StagingBuffer buffer_;
@@ -110,3 +112,4 @@ TEST_F(StagingBufferTest, ConcurrentAccessWithoutCrashing) {
   // Segfault
   SUCCEED();
 }
+}  // namespace mini_fs

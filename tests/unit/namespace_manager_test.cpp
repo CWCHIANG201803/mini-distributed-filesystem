@@ -4,8 +4,6 @@
 
 #include "utils/logger.h"
 
-using namespace mini_fs;
-
 namespace mini_fs {
 
 // Test Fixture for NamespaceManager

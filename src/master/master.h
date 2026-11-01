@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <functional>
 #include <memory>
 #include <shared_mutex>
 #include <stop_token>
@@ -14,6 +15,7 @@
 
 #include "mini_fs.grpc.pb.h"
 #include "namespace_manager.h"
+#include "network/master_communicator.h"
 #include "utils/constants.h"
 #include "wal_manager.h"
 
@@ -33,6 +35,8 @@ struct ChunkServerInfo {
   uint64_t used_space;
   uint64_t total_space;
 };
+
+using TimeProvider = std::function<std::chrono::steady_clock::time_point()>;
 
 /*
  * ============================================================================
@@ -82,13 +86,21 @@ class Master : public mini_fs::MasterService::Service {
   friend class MasterServiceTest;  // why do we need this?
  public:
   Master(std::unique_ptr<IWALManager> wal_manager,
+         std::unique_ptr<MasterChunkServerCommunicator> cs_comm,
          bool run_background_threads = true,
          uint64_t trash_ttl_seconds =
-             mini_fs::constants::master::TRASH_TTL_SECONDS);
+             mini_fs::constants::master::TRASH_TTL_SECONDS,
+         uint64_t lease_ttl_seconds =
+             mini_fs::constants::master::LEASE_TTL_SECONDS,
+         TimeProvider time_provider = std::chrono::steady_clock::now);
   Master(const std::string& wal_path = "/tmp/mini_fs_master.log",
+         std::unique_ptr<MasterChunkServerCommunicator> cs_comm = nullptr,
          bool run_background_threads = true,
          uint64_t trash_ttl_seconds =
-             mini_fs::constants::master::TRASH_TTL_SECONDS);
+             mini_fs::constants::master::TRASH_TTL_SECONDS,
+         uint64_t lease_ttl_seconds =
+             mini_fs::constants::master::LEASE_TTL_SECONDS,
+         TimeProvider time_provider = std::chrono::steady_clock::now);
   ~Master() = default;
   ::grpc::Status SendHeartbeat(::grpc::ServerContext* context,
                                const ::mini_fs::HeartbeatRequest* request,
@@ -110,6 +122,9 @@ class Master : public mini_fs::MasterService::Service {
  private:
   std::unordered_map<std::string, ChunkServerInfo> chunk_server_info_;
 
+  // chunk server communicator
+  std::unique_ptr<MasterChunkServerCommunicator> cs_comm_;
+
   // key: chunk_handler, val: list of replica locations
   std::unordered_map<std::string, std::vector<std::string>>
       chunk_handler_replica_map_;
@@ -121,7 +136,9 @@ class Master : public mini_fs::MasterService::Service {
   void SweeperLoop(std::stop_token stop_token);
 
   std::vector<std::string> GetAliveServers(const std::string& chunk_handle);
-
+  bool SendGrantLeaseRPC(const std::string& target_ip,
+                         const std::string& chunk_handle,
+                         int lease_duration_seconds);
   std::unique_ptr<MetadataNode> root_;
   std::shared_mutex tree_mtx_;
 
@@ -137,6 +154,8 @@ class Master : public mini_fs::MasterService::Service {
   std::deque<std::string> orphan_chunks_pool_;
 
   uint64_t trash_ttl_seconds_;  // 👈 新增成員變數來記住這個設定
+  uint64_t lease_ttl_seconds_;
+  TimeProvider time_provider_;
 };
 
 }  // namespace mini_fs
