@@ -10,11 +10,13 @@ namespace mini_fs {
 ChunkServer::ChunkServer(
     std::unique_ptr<ChunkServerMasterCommunicator> master_comm,
     std::unique_ptr<ChunkServerPeerCommunicator> peer_comm,
-    const std::string& serverAddress, std::shared_ptr<IFileSystem> fs)
+    const std::string& serverAddress, std::shared_ptr<IFileSystem> fs,
+    TimeProvider time_provider)
     : master_comm_(std::move(master_comm)),
       peer_comm_(std::move(peer_comm)),
       serverAddress_(serverAddress),
-      fs_(fs) {
+      fs_(fs),
+      time_provider_(std::move(time_provider)) {
   LOG_INFO("[ChunkServer] Init the chunk server " << serverAddress_);
 }
 
@@ -110,7 +112,7 @@ void ChunkServer::Stop() { heartbeat_thread_.request_stop(); }
   {
     std::unique_lock<std::shared_mutex> lock(lease_mtx_);
     auto local_expiration =
-        std::chrono::steady_clock::now() + std::chrono::seconds(duration_sec);
+        time_provider_() + std::chrono::seconds(duration_sec);
 
     active_primary_leases_[chunk_handle] = local_expiration;
   }
@@ -139,8 +141,7 @@ void ChunkServer::Stop() { heartbeat_thread_.request_stop(); }
   {
     std::shared_lock<std::shared_mutex> lock(lease_mtx_);
     auto it = active_primary_leases_.find(chunk_handle);
-    if (it == active_primary_leases_.end() ||
-        std::chrono::steady_clock::now() >= it->second) {
+    if (it == active_primary_leases_.end() || time_provider_() >= it->second) {
       // the chunk by the client is not granted by the
       // master or expired.
       LOG_ERROR("Rejecting write for " << chunk_handle

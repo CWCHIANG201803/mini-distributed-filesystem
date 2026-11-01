@@ -514,4 +514,52 @@ TEST_F(MasterServiceTest, SweeperLoop_TransitionsAndEvictsServers) {
   // DEAD 應該被無情踢除
   EXPECT_FALSE(server_info.count("server-dead:50051"));
 }
+
+TEST_F(MasterServiceTest, HeartbeatRenewsLeaseSuccessfully) {
+  // [Arrange]
+  RegisterFakeChunkServers(3);
+  CreateFakeFile("/docs/renewal_test.txt");
+
+  // 1. 取得 Chunk Location，促使 Master 指派 Primary
+  mini_fs::GetChunkLocationRequest loc_req;
+  loc_req.set_filename("/docs/renewal_test.txt");
+  loc_req.set_chunk_index(0);
+  mini_fs::GetChunkLocationReply loc_rep;
+  ::grpc::ServerContext loc_ctx;
+
+  // 確保 Mock 通訊器會答應 GrantLease
+  using ::testing::_;
+  EXPECT_CALL(*mock_comm_, GrantLease(_, _, _, _))
+      .WillOnce([](grpc::ClientContext*, const std::string&,
+                   const mini_fs::GrantLeaseRequest&,
+                   mini_fs::GrantLeaseReply* reply) {
+        reply->set_success(true);
+        return grpc::Status::OK;
+      });
+
+  ::grpc::Status status =
+      master_.GetChunkLocation(&loc_ctx, &loc_req, &loc_rep);
+  ASSERT_TRUE(status.ok());
+
+  std::string primary_ip = loc_rep.primary_location();
+  std::string chunk_handle = loc_rep.chunk_handle();
+
+  // [Act]
+  // 2. 模擬該 Primary 發送帶有「續約請求」的 Heartbeat
+  ::grpc::ServerContext hb_ctx;
+  mini_fs::HeartbeatRequest hb_req;
+  hb_req.set_chunkserver_id(primary_ip);  // 必須是剛剛被指派的 Primary
+  hb_req.add_request_lease_extensions(chunk_handle);  // 夾帶續約請求
+
+  mini_fs::HeartbeatReply hb_rep;
+  status = master_.SendHeartbeat(&hb_ctx, &hb_req, &hb_rep);
+
+  // [Assert]
+  EXPECT_TRUE(status.ok());
+  EXPECT_TRUE(hb_rep.success());
+
+  // 驗證 Master 是否有把這個 chunk_handle 放入批准名單中！
+  ASSERT_EQ(hb_rep.granted_lease_extensions_size(), 1);
+  EXPECT_EQ(hb_rep.granted_lease_extensions(0), chunk_handle);
+}
 }  // namespace mini_fs
