@@ -11,11 +11,13 @@ namespace mini_fs {
 
 Master::Master(std::unique_ptr<IWALManager> wal_manager,
                std::unique_ptr<MasterChunkServerCommunicator> cs_comm,
-               bool run_background_threads, uint64_t trash_ttl_seconds)
+               bool run_background_threads, uint64_t trash_ttl_seconds,
+               uint64_t lease_ttl_seconds)
     : wal_manager_(std::move(wal_manager)),
       cs_comm_(std::move(cs_comm)),
       run_background_threads_(run_background_threads),
-      trash_ttl_seconds_(trash_ttl_seconds) {
+      trash_ttl_seconds_(trash_ttl_seconds),
+      lease_ttl_seconds_(lease_ttl_seconds) {
   LOG_INFO("[Master] Init the master");
   root_ = std::make_unique<MetadataNode>();
   root_->type = NodeType::DIRECTORY;
@@ -58,11 +60,12 @@ Master::Master(std::unique_ptr<IWALManager> wal_manager,
 
 mini_fs::Master::Master(const std::string& wal_path,
                         std::unique_ptr<MasterChunkServerCommunicator> cs_comm,
-                        bool run_background_threads, uint64_t trash_ttl_seconds)
+                        bool run_background_threads, uint64_t trash_ttl_seconds,
+                        uint64_t lease_ttl_seconds)
     : Master(std::make_unique<WALManager>(wal_path),
              cs_comm ? std::move(cs_comm)
                      : std::make_unique<GrpcMasterChunkServerCommunicator>(),
-             run_background_threads, trash_ttl_seconds) {}
+             run_background_threads, trash_ttl_seconds, lease_ttl_seconds) {}
 
 void Master::SweeperLoop(std::stop_token stop_token) {
   // const uint64_t TTL_SECONDS = 60;
@@ -166,7 +169,7 @@ void Master::SweepOnce() {
         }
         it->second.expiration_time =
             std::chrono::steady_clock::now() +
-            std::chrono::seconds(60);  // expiration time
+            std::chrono::seconds(lease_ttl_seconds_);  // expiration time
         response->add_granted_lease_extensions(chunk);
       }
     }
@@ -374,7 +377,8 @@ void Master::SweepOnce() {
                                           << chosen_primary);
 
     // 呼叫輔助函數，建立 stub 並發送 GrantLease RPC
-    bool grant_success = SendGrantLeaseRPC(chosen_primary, chunk_handle, 60);
+    bool grant_success =
+        SendGrantLeaseRPC(chosen_primary, chunk_handle, lease_ttl_seconds_);
 
     if (!grant_success) {
       // 如果這台突然連不上，我們應該回傳錯誤，讓 Client 稍後重試
@@ -392,7 +396,8 @@ void Master::SweepOnce() {
       chunk_leases_[chunk_handle].primary = chosen_primary;
       chunk_leases_[chunk_handle].secondaries = secondaries;
       chunk_leases_[chunk_handle].expiration_time =
-          std::chrono::steady_clock::now() + std::chrono::seconds(60);
+          std::chrono::steady_clock::now() +
+          std::chrono::seconds(lease_ttl_seconds_);
     }
 
     // 填寫 response 準備回傳給 Client

@@ -6,6 +6,7 @@ namespace mini_fs::constants {
 namespace master {
 inline constexpr uint64_t TRASH_TTL_SECONDS = 60;
 inline constexpr size_t MAX_PIGGYBACK_SIZE = 100;
+inline constexpr uint64_t LEASE_TTL_SECONDS = 60;
 }  // namespace master
 
 namespace chunkserver {

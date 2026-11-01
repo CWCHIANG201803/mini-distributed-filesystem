@@ -86,12 +86,16 @@ class Master : public mini_fs::MasterService::Service {
          std::unique_ptr<MasterChunkServerCommunicator> cs_comm,
          bool run_background_threads = true,
          uint64_t trash_ttl_seconds =
-             mini_fs::constants::master::TRASH_TTL_SECONDS);
+             mini_fs::constants::master::TRASH_TTL_SECONDS,
+         uint64_t lease_ttl_seconds =
+             mini_fs::constants::master::LEASE_TTL_SECONDS);
   Master(const std::string& wal_path = "/tmp/mini_fs_master.log",
          std::unique_ptr<MasterChunkServerCommunicator> cs_comm = nullptr,
          bool run_background_threads = true,
          uint64_t trash_ttl_seconds =
-             mini_fs::constants::master::TRASH_TTL_SECONDS);
+             mini_fs::constants::master::TRASH_TTL_SECONDS,
+         uint64_t lease_ttl_seconds =
+             mini_fs::constants::master::LEASE_TTL_SECONDS);
   ~Master() = default;
   ::grpc::Status SendHeartbeat(::grpc::ServerContext* context,
                                const ::mini_fs::HeartbeatRequest* request,
@@ -145,6 +149,7 @@ class Master : public mini_fs::MasterService::Service {
   std::deque<std::string> orphan_chunks_pool_;
 
   uint64_t trash_ttl_seconds_;  // 👈 新增成員變數來記住這個設定
+  uint64_t lease_ttl_seconds_;
 };
 
 }  // namespace mini_fs
