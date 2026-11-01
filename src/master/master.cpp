@@ -12,12 +12,13 @@ namespace mini_fs {
 Master::Master(std::unique_ptr<IWALManager> wal_manager,
                std::unique_ptr<MasterChunkServerCommunicator> cs_comm,
                bool run_background_threads, uint64_t trash_ttl_seconds,
-               uint64_t lease_ttl_seconds)
+               uint64_t lease_ttl_seconds, TimeProvider time_provider)
     : wal_manager_(std::move(wal_manager)),
       cs_comm_(std::move(cs_comm)),
       run_background_threads_(run_background_threads),
       trash_ttl_seconds_(trash_ttl_seconds),
-      lease_ttl_seconds_(lease_ttl_seconds) {
+      lease_ttl_seconds_(lease_ttl_seconds),
+      time_provider_(std::move(time_provider)) {
   LOG_INFO("[Master] Init the master");
   root_ = std::make_unique<MetadataNode>();
   root_->type = NodeType::DIRECTORY;
@@ -61,11 +62,12 @@ Master::Master(std::unique_ptr<IWALManager> wal_manager,
 mini_fs::Master::Master(const std::string& wal_path,
                         std::unique_ptr<MasterChunkServerCommunicator> cs_comm,
                         bool run_background_threads, uint64_t trash_ttl_seconds,
-                        uint64_t lease_ttl_seconds)
+                        uint64_t lease_ttl_seconds, TimeProvider time_provider)
     : Master(std::make_unique<WALManager>(wal_path),
              cs_comm ? std::move(cs_comm)
                      : std::make_unique<GrpcMasterChunkServerCommunicator>(),
-             run_background_threads, trash_ttl_seconds, lease_ttl_seconds) {}
+             run_background_threads, trash_ttl_seconds, lease_ttl_seconds,
+             time_provider) {}
 
 void Master::SweeperLoop(std::stop_token stop_token) {
   // const uint64_t TTL_SECONDS = 60;
@@ -105,7 +107,7 @@ void Master::SweeperLoop(std::stop_token stop_token) {
 
 void Master::SweepOnce() {
   std::unique_lock<std::shared_mutex> lock(mtx_);
-  auto now = std::chrono::steady_clock::now();  // 提取到迴圈外，效能更好
+  auto now = time_provider_();  // 提取到迴圈外，效能更好
 
   for (auto it = chunk_server_info_.begin(); it != chunk_server_info_.end();) {
     auto& info = it->second;
@@ -136,8 +138,7 @@ void Master::SweepOnce() {
   // the request comes from the chunk server
   {
     std::unique_lock<std::shared_mutex> lock(mtx_);
-    chunk_server_info_[server_id].last_heartbeat =
-        std::chrono::steady_clock::now();
+    chunk_server_info_[server_id].last_heartbeat = time_provider_();
     chunk_server_info_[server_id].state = ServerState::ALIVE;
     chunk_server_info_[server_id].total_space = request->total_space();
     chunk_server_info_[server_id].used_space = request->used_space();
@@ -168,7 +169,7 @@ void Master::SweepOnce() {
           continue;
         }
         it->second.expiration_time =
-            std::chrono::steady_clock::now() +
+            time_provider_() +
             std::chrono::seconds(lease_ttl_seconds_);  // expiration time
         response->add_granted_lease_extensions(chunk);
       }
@@ -249,7 +250,7 @@ void Master::SweepOnce() {
     }
     record.set_timestamp(static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch())
+            time_provider_().time_since_epoch())
             .count()));
     if (!wal_manager_->AppendLog(record)) {
       return ::grpc::Status(grpc::StatusCode::INTERNAL, "The disk is full");
@@ -332,8 +333,7 @@ void Master::SweepOnce() {
     response->set_chunk_handle(chunk_handle);
 
     if (chunk_leases_.count(chunk_handle) &&
-        std::chrono::steady_clock::now() <=
-            chunk_leases_[chunk_handle].expiration_time) {
+        time_provider_() <= chunk_leases_[chunk_handle].expiration_time) {
       const auto& lease_info = chunk_leases_[chunk_handle];
       response->set_chunk_handle(chunk_handle);
       response->set_primary_location(lease_info.primary);
@@ -396,8 +396,7 @@ void Master::SweepOnce() {
       chunk_leases_[chunk_handle].primary = chosen_primary;
       chunk_leases_[chunk_handle].secondaries = secondaries;
       chunk_leases_[chunk_handle].expiration_time =
-          std::chrono::steady_clock::now() +
-          std::chrono::seconds(lease_ttl_seconds_);
+          time_provider_() + std::chrono::seconds(lease_ttl_seconds_);
     }
 
     // 填寫 response 準備回傳給 Client

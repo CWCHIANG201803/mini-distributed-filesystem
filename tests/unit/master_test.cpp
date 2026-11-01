@@ -110,6 +110,7 @@ class MockWALManager : public IWALManager {
 
 class MasterServiceTest : public ::testing::Test {
  protected:
+  std::chrono::steady_clock::time_point fake_now_;  // 🌟 時光機核心
   // Variables here will be freshly instantiated before each TEST_F runs,
   // ensuring complete isolation between test cases.
   ::testing::NiceMock<MockWALManager>* mock_wal_;
@@ -129,7 +130,10 @@ class MasterServiceTest : public ::testing::Test {
             new ::testing::NiceMock<MockMasterChunkServerCommunicator>()),
         master_(std::unique_ptr<MockWALManager>(mock_wal_),
                 std::unique_ptr<MockMasterChunkServerCommunicator>(mock_comm_),
-                false) {}
+                false, mini_fs::constants::master::TRASH_TTL_SECONDS,
+                mini_fs::constants::master::LEASE_TTL_SECONDS,
+                [this]() { return fake_now_; }) {}
+  void FastForwardTime(std::chrono::seconds sec) { fake_now_ += sec; }
 
   // why do we need this?
   static void SetUpTestSuite() {
@@ -480,39 +484,31 @@ TEST_F(MasterServiceTest, GetChunkLocation_FailsWhenAllServersDead) {
 // Test: Background Sweeper State Transitions (Time Travel Test)
 // ===================================================================
 TEST_F(MasterServiceTest, SweeperLoop_TransitionsAndEvictsServers) {
+  // [Arrange] 透過真實的 RPC 發送心跳，不再手動竄改 Map！
+  grpc::ServerContext hb_ctx;
+  mini_fs::HeartbeatRequest hb_req;
+  mini_fs::HeartbeatReply hb_rep;
+  hb_req.set_chunkserver_id("server-time-travel:50051");
+
+  // T0: 伺服器上線
+  master_.SendHeartbeat(&hb_ctx, &hb_req, &hb_rep);
+
   auto& server_info = GetServerInfoMap();
-  // 1. 手動塞入三台假伺服器
-  server_info["server-alive:50051"] = {
-      ServerState::ALIVE,
-      std::chrono::steady_clock::now()  // 剛剛才發送心跳
-  };
+  EXPECT_EQ(server_info["server-time-travel:50051"].state, ServerState::ALIVE);
 
-  server_info["server-stale:50051"] = {
-      ServerState::ALIVE,
-      std::chrono::steady_clock::now() -
-          std::chrono::seconds(15)  // 15秒前發送 (應該變 STALE)
-  };
-
-  server_info["server-dead:50051"] = {
-      ServerState::STALE,
-      std::chrono::steady_clock::now() -
-          std::chrono::seconds(605)  // 605秒前發送 (應該被刪除)
-  };
-
-  // 2. Act: 手動觸發一次清理 (不需要真的等 600 秒！)
+  // [Act 1] 啟動時光機：快轉 15 秒 (觸發 STALE 門檻 > 10s)
+  FastForwardTime(std::chrono::seconds(15));
   TriggerSweepOnce();
 
-  // 3. Assert: 驗證狀態是否正確轉換
-  // ALIVE 應該還活著
-  EXPECT_TRUE(server_info.count("server-alive:50051"));
-  EXPECT_EQ(server_info["server-alive:50051"].state, ServerState::ALIVE);
+  // [Assert 1]
+  EXPECT_EQ(server_info["server-time-travel:50051"].state, ServerState::STALE);
 
-  // STALE 應該被降級
-  EXPECT_TRUE(server_info.count("server-stale:50051"));
-  EXPECT_EQ(server_info["server-stale:50051"].state, ServerState::STALE);
+  // [Act 2] 啟動時光機：再快轉 590 秒 (總計 605s，觸發 DEAD 門檻 > 600s)
+  FastForwardTime(std::chrono::seconds(590));
+  TriggerSweepOnce();
 
-  // DEAD 應該被無情踢除
-  EXPECT_FALSE(server_info.count("server-dead:50051"));
+  // [Assert 2] 必須被無情剔除
+  EXPECT_FALSE(server_info.count("server-time-travel:50051"));
 }
 
 TEST_F(MasterServiceTest, HeartbeatRenewsLeaseSuccessfully) {
