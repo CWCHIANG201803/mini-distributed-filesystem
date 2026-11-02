@@ -108,6 +108,9 @@ class Master : public mini_fs::MasterService::Service {
   ::grpc::Status CreateFile(grpc::ServerContext* context,
                             const ::mini_fs::CreateFileRequest* request,
                             ::mini_fs::CreateFileReply* response) override;
+  ::grpc::Status AllocateChunk(grpc::ServerContext* context,
+                               const mini_fs::AllocateChunkRequest* request,
+                               mini_fs::AllocateChunkReply* reply) override;
   ::grpc::Status GetChunkLocation(
       ::grpc::ServerContext* context,
       const ::mini_fs::GetChunkLocationRequest* request,
