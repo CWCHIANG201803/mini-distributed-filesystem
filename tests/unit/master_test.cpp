@@ -211,6 +211,16 @@ class MasterServiceTest : public ::testing::Test {
     mini_fs::CreateFileReply create_rep;
     ::grpc::ServerContext create_context;
     master_.CreateFile(&create_context, &create_req, &create_rep);
+    ASSERT_TRUE(create_rep.success()) << "Failed to create file namespace.";
+
+    // 階段 2：配發第一個 Chunk (index = 0)
+    mini_fs::AllocateChunkRequest alloc_req;
+    alloc_req.set_filename(file_name);
+    alloc_req.set_chunk_index(0);
+    mini_fs::AllocateChunkReply alloc_rep;
+    ::grpc::ServerContext alloc_context;
+    master_.AllocateChunk(&alloc_context, &alloc_req, &alloc_rep);
+    ASSERT_TRUE(alloc_rep.success()) << "Failed to allocate chunk in Helper.";
   }
 
   std::unordered_map<std::string, ChunkServerInfo>& GetServerInfoMap() {
@@ -245,74 +255,149 @@ TEST_F(MasterServiceTest, ProcessHeartbeatSuccessfully) {
 // ===================================================================
 // Test: Single Responsibility - Fail when no ChunkServers are available
 // ===================================================================
-TEST_F(MasterServiceTest, CreateFile_FailsWhenNoChunkServers) {
+TEST_F(MasterServiceTest, CreateFile_OnlyCreatesNamespace) {
   // Act: Call CreateFile without registering any ChunkServers
   grpc::Status status = master_.CreateFile(&context_, &request_, &reply_);
 
   // Assert: Network is OK, but business logic should fail
   EXPECT_TRUE(status.ok());
-  EXPECT_FALSE(reply_.success());
-}
-
-// ===================================================================
-// Test: Single Responsibility - Succeed when enough ChunkServers exist
-// ===================================================================
-TEST_F(MasterServiceTest, CreateFile_SucceedsWithEnoughChunkServers) {
-  // Arrange: Register 3 fake ChunkServers
-  RegisterFakeChunkServers(3);
-
-  // Act (The fake client sends the create file request)
-  grpc::Status status = master_.CreateFile(&context_, &request_, &reply_);
-
-  // Assert: Both network and business logic should succeed
-  EXPECT_TRUE(status.ok());
   EXPECT_TRUE(reply_.success());
-  EXPECT_EQ(reply_.replica_locations_size(), 3);
 }
 
 // ===================================================================
-// Test: Single Responsibility - Verify Chunk Handle allocation logic
+// Test: AllocateChunk Decoupled Operations
 // ===================================================================
-TEST_F(MasterServiceTest, CreateFile_AllocatesUniqueChunkHandles) {
+TEST_F(MasterServiceTest, AllocateChunk_FailsWhenNoChunkServers) {
+  // Arrange: 先成功建立檔案，但不註冊任何 ChunkServer
+  master_.CreateFile(&context_, &request_, &reply_);
+
+  // Act: 嘗試配發 Chunk
+  grpc::ServerContext alloc_ctx;
+  mini_fs::AllocateChunkRequest alloc_req;
+  alloc_req.set_filename(request_.filename());
+  alloc_req.set_chunk_index(0);
+  mini_fs::AllocateChunkReply alloc_rep;
+
+  grpc::Status status =
+      master_.AllocateChunk(&alloc_ctx, &alloc_req, &alloc_rep);
+
+  // Assert: 業務邏輯應該失敗，並提示資源不足
+  EXPECT_FALSE(status.ok());
+  EXPECT_FALSE(alloc_rep.success());
+  EXPECT_EQ(status.error_code(), grpc::StatusCode::UNAVAILABLE);
+}
+
+// ===================================================================
+// Test: AllocateChunk - Success on Valid Index
+// ===================================================================
+TEST_F(MasterServiceTest, AllocateChunk_SuccessOnValidIndex) {
   // Arrange
   RegisterFakeChunkServers(3);
+  master_.CreateFile(&context_, &request_, &reply_);  // 先建立 Namespace
 
-  // Act 1: First creation (The fake client sends the create file request)
+  grpc::ServerContext alloc_ctx;
+  mini_fs::AllocateChunkRequest alloc_req;
+  alloc_req.set_filename(request_.filename());
+  alloc_req.set_chunk_index(0);  // 合法的 Chunk 0
+  mini_fs::AllocateChunkReply alloc_rep;
+
+  // Act
+  grpc::Status status =
+      master_.AllocateChunk(&alloc_ctx, &alloc_req, &alloc_rep);
+
+  // Assert
+  EXPECT_TRUE(status.ok());
+  EXPECT_TRUE(alloc_rep.success());
+  EXPECT_FALSE(alloc_rep.chunk_handle().empty());
+  EXPECT_FALSE(alloc_rep.primary_location().empty());
+}
+
+// ===================================================================
+// Test: AllocateChunk - Idempotency (Returns same handle on retry)
+// ===================================================================
+TEST_F(MasterServiceTest,
+       AllocateChunk_ReturnsExistingReplicaOnIdempotentRetry) {
+  // Arrange
+  RegisterFakeChunkServers(3);
   master_.CreateFile(&context_, &request_, &reply_);
-  EXPECT_EQ(reply_.chunk_handle(), "ch-1000");
 
-  // Act 2: Second creation requires fresh Context and Reply objects
-  grpc::ServerContext context2;
-  mini_fs::CreateFileReply reply2;
-  master_.CreateFile(&context2, &request_, &reply2);
+  grpc::ServerContext alloc_ctx1;
+  mini_fs::AllocateChunkRequest alloc_req;
+  alloc_req.set_filename(request_.filename());
+  alloc_req.set_chunk_index(0);
+  mini_fs::AllocateChunkReply rep1;
 
-  // Assert: Verify the atomic counter incremented correctly
-  EXPECT_EQ(reply2.chunk_handle(), "ch-1001");
+  // 第一次配發 (模擬正常請求)
+  master_.AllocateChunk(&alloc_ctx1, &alloc_req, &rep1);
+  ASSERT_TRUE(rep1.success());
+
+  // Act: 再次請求同一個 chunk_index (模擬 Client Timeout 重試)
+  grpc::ServerContext alloc_ctx2;
+  mini_fs::AllocateChunkReply rep2;
+  grpc::Status status = master_.AllocateChunk(&alloc_ctx2, &alloc_req, &rep2);
+
+  // Assert: 必須成功，且拿到的 Handle 與 Primary 必須與第一次一模一樣
+  EXPECT_TRUE(status.ok());
+  EXPECT_TRUE(rep2.success());
+  EXPECT_EQ(rep2.chunk_handle(), rep1.chunk_handle());
+  EXPECT_EQ(rep2.primary_location(), rep1.primary_location());
+}
+
+// ===================================================================
+// Test: AllocateChunk - Rejects Out of Sequence Allocation
+// ===================================================================
+TEST_F(MasterServiceTest, AllocateChunk_RejectsOutOfSequenceIndex) {
+  // Arrange
+  RegisterFakeChunkServers(3);
+  master_.CreateFile(&context_, &request_, &reply_);
+
+  grpc::ServerContext alloc_ctx;
+  mini_fs::AllocateChunkRequest alloc_req;
+  alloc_req.set_filename(request_.filename());
+  alloc_req.set_chunk_index(
+      2);  // 😈 跳號請求：目前連 Chunk 0 都沒有，直接要 Chunk 2
+  mini_fs::AllocateChunkReply alloc_rep;
+
+  // Act
+  grpc::Status status =
+      master_.AllocateChunk(&alloc_ctx, &alloc_req, &alloc_rep);
+
+  // Assert: 應該被拒絕，並回傳 OUT_OF_RANGE
+  EXPECT_FALSE(status.ok());
+  EXPECT_FALSE(alloc_rep.success());
+  EXPECT_EQ(status.error_code(), grpc::StatusCode::OUT_OF_RANGE);
 }
 
 TEST_F(MasterServiceTest, GetChunkLocationSuccess) {
   // [Arrange]
-
   RegisterFakeChunkServers(3);
-  // 1. 為了讓 Master 能查到資料，你必須先在它的肚子裡塞點東西。
-  // 最簡單的做法：直接呼叫 CreateFile 建立一個測試檔案。
+
+  // 階段 1：建立 Namespace
   mini_fs::CreateFileRequest create_req;
   create_req.set_filename("/test_read.txt");
-  create_req.set_chunkindex(0);
   mini_fs::CreateFileReply create_reply;
   grpc::ServerContext create_context;
   auto create_status =
       master_.CreateFile(&create_context, &create_req, &create_reply);
-
   ASSERT_TRUE(create_status.ok());
-  ASSERT_TRUE(create_reply.success())
-      << "Fail to CreateFile, it may be due to insufficient chunkservers.";
+  ASSERT_TRUE(create_reply.success()) << "Failed to create namespace.";
 
-  // 記住建立時產生的 chunk_handle
-  std::string expected_handle = create_reply.chunk_handle();
+  // 階段 2：配發 Chunk
+  mini_fs::AllocateChunkRequest alloc_req;
+  alloc_req.set_filename("/test_read.txt");
+  alloc_req.set_chunk_index(0);
+  mini_fs::AllocateChunkReply alloc_reply;
+  grpc::ServerContext alloc_context;
+  auto alloc_status =
+      master_.AllocateChunk(&alloc_context, &alloc_req, &alloc_reply);
+  ASSERT_TRUE(alloc_status.ok());
+  ASSERT_TRUE(alloc_reply.success()) << "Failed to allocate chunk.";
+
+  // 記住 AllocateChunk 時產生的 chunk_handle
+  std::string expected_handle = alloc_reply.chunk_handle();
 
   // [Act]
-  // 2. 現在來測試我們的目標：GetChunkLocation
+  // 現在來測試我們的目標：GetChunkLocation
   mini_fs::GetChunkLocationRequest req;
   req.set_filename("/test_read.txt");
   req.set_chunk_index(0);
@@ -322,7 +407,7 @@ TEST_F(MasterServiceTest, GetChunkLocationSuccess) {
   auto status = master_.GetChunkLocation(&context, &req, &reply);
 
   // [Assert]
-  // 3. 驗證查表結果！
+  // 驗證查表結果！
   EXPECT_TRUE(status.ok());
   EXPECT_EQ(reply.chunk_handle(), expected_handle);
   EXPECT_GT(reply.secondary_locations_size(), 0);  // 確保有拿到至少一個 IP
@@ -349,38 +434,24 @@ TEST_F(MasterServiceTest, GetChunkLocationFileNotFound) {
 }
 
 TEST_F(MasterServiceTest, GetChunkLocationChunkIndexNotFound) {
+  // [Arrange]
   RegisterFakeChunkServers(3);
-  // server should be enough!
-  // 1. 為了讓 Master 能查到資料，你必須先在它的肚子裡塞點東西。
-  // 最簡單的做法：直接呼叫 CreateFile 建立一個測試檔案。
-  mini_fs::CreateFileRequest create_req;
-  create_req.set_filename("/test_read.txt");
-  create_req.set_chunkindex(0);
-  mini_fs::CreateFileReply create_reply;
-  grpc::ServerContext create_context;
-  auto create_status =
-      master_.CreateFile(&create_context, &create_req, &create_reply);
 
-  ASSERT_TRUE(create_status.ok());
-  ASSERT_TRUE(create_reply.success())
-      << "Unable to create file, it may be due to the number of chunk server "
-         "is less than 3";
-
-  // 記住建立時產生的 chunk_handle
-  std::string expected_handle = create_reply.chunk_handle();
+  // 直接利用我們剛更新好的 Helper 來完成兩階段 (CreateFile + AllocateChunk)
+  CreateFakeFile("/test_read.txt");
 
   // [Act]
-  // 2. 現在來測試我們的目標：GetChunkLocation
+  // 現在來測試我們的目標：GetChunkLocation，但故意給錯 Index
   mini_fs::GetChunkLocationRequest req;
   req.set_filename("/test_read.txt");
-  req.set_chunk_index(2);
+  req.set_chunk_index(2);  // 😈 目前只有配發 Index 0，要 Index 2 會出錯
   mini_fs::GetChunkLocationReply reply;
   grpc::ServerContext context;
 
   auto status = master_.GetChunkLocation(&context, &req, &reply);
 
   // [Assert]
-  // Master should return out of range since the current chunk index is 0
+  // Master should return out of range since the current max chunk index is 0
   EXPECT_FALSE(status.ok());
   // User will know the error is due to incorrect chunk index
   EXPECT_EQ(status.error_code(), grpc::StatusCode::OUT_OF_RANGE);
@@ -456,13 +527,16 @@ TEST_F(MasterServiceTest, GetChunkLocation_ReusesExistingLease) {
 
 TEST_F(MasterServiceTest, GetChunkLocation_FailsWhenAllServersDead) {
   // [Arrange]
-  // File exists, BUT we simulate that NO chunk servers have sent heartbeats
-  // recently, so their states are NOT 'ALIVE'.
+  // 1. 只呼叫 CreateFile 建立 Namespace (因為解耦了，不需要活著的 Server
+  // 就能成功)
+  mini_fs::CreateFileRequest create_req;
+  create_req.set_filename("/docs/dead_test.txt");
+  mini_fs::CreateFileReply create_rep;
+  ::grpc::ServerContext create_context;
+  master_.CreateFile(&create_context, &create_req, &create_rep);
+  ASSERT_TRUE(create_rep.success());
 
-  // (Assume file "/docs/dead_test.txt" is created, but servers are dead)
-  CreateFakeFile("/docs/dead_test.txt");
-
-  // padding node for fake chunk
+  // 2. 透過現有的 Helper，硬塞一個 Chunk 給檔案，並把對應的機器標記為 DEAD
   SetupDeadServersForChunk("/docs/dead_test.txt", "chunk-dead-999");
 
   mini_fs::GetChunkLocationRequest req;
@@ -471,7 +545,7 @@ TEST_F(MasterServiceTest, GetChunkLocation_FailsWhenAllServersDead) {
   mini_fs::GetChunkLocationReply rep;
   ::grpc::ServerContext context;
 
-  // [Act]
+  // [Act] 試圖取得這個所有副本都死掉的 Chunk 的位置
   ::grpc::Status status = master_.GetChunkLocation(&context, &req, &rep);
 
   // [Assert] Should return UNAVAILABLE

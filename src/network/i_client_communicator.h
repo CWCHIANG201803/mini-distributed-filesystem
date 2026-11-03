@@ -15,7 +15,10 @@ class ClientMasterCommunicator {
   virtual grpc::Status CreateFile(grpc::ClientContext* context,
                                   const mini_fs::CreateFileRequest& request,
                                   mini_fs::CreateFileReply* reply) = 0;
-
+  virtual grpc::Status AllocateChunk(
+      grpc::ClientContext* context,
+      const mini_fs::AllocateChunkRequest& request,
+      mini_fs::AllocateChunkReply* reply) = 0;
   virtual grpc::Status GetChunkLocation(
       grpc::ClientContext* context,
       const mini_fs::GetChunkLocationRequest& request,

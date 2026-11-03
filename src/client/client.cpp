@@ -40,22 +40,62 @@ bool Client::CreateFile(const std::string& file_name) {
     }
     // 2. If communication succeeded, then check if Master's "business logic
     // provided enough resources
-    else if (!rep.success() || rep.chunk_handle().empty() ||
-             rep.replica_locations_size() == 0) {
+    else if (!rep.success()) {
       LOG_INFO("[Client] Master Reply: The chunk server is not enough, wait..");
     }
     // 3. Communication succeeded, and Master successfully allocated machines
     else {
-      LOG_INFO("[Client] The file has been created successfully");
-      LOG_INFO("[Client] The chunk handle is " << rep.chunk_handle());
-      LOG_INFO("[Client] The replica IP list:");
-      std::vector<std::string> replica_locations;
-      for (int idx = 0; idx < rep.replica_locations_size(); ++idx) {
-        LOG_INFO("[Client] idx = " << idx << " " << rep.replica_locations(idx));
-        replica_locations.push_back(rep.replica_locations(idx));
+      LOG_INFO("[Client] The file has been created successfully in namespace");
+      return true;
+    }
+
+    retries--;
+    std::this_thread::sleep_for(std::chrono::seconds(retry_delay_ms_));
+  }
+  return false;
+}
+
+bool Client::AllocateChunk(const std::string& filename, int32_t chunk_index,
+                           std::string& out_chunk_handle,
+                           std::string& primary_ip,
+                           std::vector<std::string>& secondary_ips) {
+  int retries = 5;
+  while (retries >= 0) {
+    ::grpc::ClientContext context;
+    mini_fs::AllocateChunkRequest req;
+    req.set_filename(filename);
+    req.set_chunk_index(chunk_index);
+
+    mini_fs::AllocateChunkReply rep;
+    // ⚠️ 注意：你需要在 ClientMasterCommunicator 介面中新增這個 RPC 呼叫
+    ::grpc::Status status = master_comm_->AllocateChunk(&context, req, &rep);
+
+    if (!status.ok()) {
+      LOG_ERROR("[Client] AllocateChunk RPC failed! Error code: "
+                << status.error_code() << ", msg: " << status.error_message());
+    } else if (!rep.success()) {
+      LOG_INFO(
+          "[Client] Master Reply: Failed to allocate chunk (possibly not "
+          "enough chunkservers). Wait...");
+    } else {
+      out_chunk_handle = rep.chunk_handle();
+      primary_ip = rep.primary_location();
+
+      secondary_ips.clear();
+      std::vector<std::string> all_replicas;
+      all_replicas.push_back(primary_ip);
+
+      for (int idx = 0; idx < rep.secondary_locations_size(); ++idx) {
+        secondary_ips.push_back(rep.secondary_locations(idx));
+        all_replicas.push_back(rep.secondary_locations(idx));
       }
-      chunk_handle_replica_map_[file_name] =
-          std::make_pair(rep.chunk_handle(), replica_locations);
+
+      // 更新 Client 本地的快取 Map
+      chunk_handle_replica_map_[filename] =
+          std::make_pair(out_chunk_handle, all_replicas);
+
+      LOG_INFO("[Client] Successfully allocated chunk: " << out_chunk_handle);
+      LOG_INFO("[Client] Primary IP: " << primary_ip);
       return true;
     }
 

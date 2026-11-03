@@ -55,15 +55,7 @@ TEST_F(ClientTest, CreateFileSuccessfullyOnce) {
                    const ::mini_fs::CreateFileRequest& request,
                    ::mini_fs::CreateFileReply* response) {
         EXPECT_EQ(request.filename(), "/a/b/c.txt");
-
-        response->set_chunk_handle("chunk-1001");
-        response->add_replica_locations("192.168.0.101:50051");
-        response->add_replica_locations("192.168.0.102:50051");
-        response->add_replica_locations("192.168.0.103:50051");
-
-        // 補上這一行！讓 rep.success() 變成 true
         response->set_success(true);
-
         return ::grpc::Status::OK;
       });
 
@@ -78,40 +70,77 @@ TEST_F(ClientTest, CreateFileSuccessfullyOnce) {
   EXPECT_TRUE(result);
 }
 
-TEST_F(ClientTest, CreateFileFailTwiceSuccessLast) {
+// 🌟 新增：針對 AllocateChunk 的專屬測試
+TEST_F(ClientTest, AllocateChunkSuccessfully) {
   auto mock_master_comm = std::make_unique<MockClientMasterCommunicator>();
   auto mock_cs_comm = std::make_unique<MockClientChunkServerCommunicator>();
-  EXPECT_CALL(*mock_master_comm, CreateFile(_, _, _))
-      .Times(3)
+
+  EXPECT_CALL(*mock_master_comm, AllocateChunk(_, _, _))
+      .Times(1)
       .WillOnce([](::grpc::ClientContext* context,
-                   const ::mini_fs::CreateFileRequest& request,
-                   ::mini_fs::CreateFileReply* response) {
-        // 1st: mock the number of chunk server is not enough
-        response->set_success(false);
-        return ::grpc::Status::OK;
-      })
-      .WillOnce([](::grpc::ClientContext* context,
-                   const ::mini_fs::CreateFileRequest& request,
-                   ::mini_fs::CreateFileReply* response) {
-        // 2nd: still reply insufficient of chunk server
-        response->set_success(false);
-        return ::grpc::Status::OK;
-      })
-      .WillOnce([](::grpc::ClientContext* context,
-                   const ::mini_fs::CreateFileRequest& request,
-                   ::mini_fs::CreateFileReply* response) {
-        // 3rd: reply correct result once the number of chunk server is enough
-        response->set_chunk_handle("chunk-1000");
-        response->add_replica_locations("192.168.0.101:50051");
-        response->add_replica_locations("192.168.0.102:50051");
-        response->add_replica_locations("192.168.0.103:50051");
+                   const ::mini_fs::AllocateChunkRequest& request,
+                   ::mini_fs::AllocateChunkReply* response) {
+        EXPECT_EQ(request.filename(), "/a/b/c.txt");
+        EXPECT_EQ(request.chunk_index(), 0);
+
+        response->set_chunk_handle("chunk-1001");
+        response->set_primary_location("192.168.0.101:50051");
+        response->add_secondary_locations("192.168.0.102:50051");
+        response->add_secondary_locations("192.168.0.103:50051");
         response->set_success(true);
+
         return ::grpc::Status::OK;
       });
+
   client_ = std::make_unique<mini_fs::Client>(std::move(mock_master_comm),
                                               std::move(mock_cs_comm),
                                               "192.168.1.100:50051", 0);
-  bool result = client_->CreateFile("/a/b/c.txt");
+
+  std::string handle, primary;
+  std::vector<std::string> secondaries;
+  bool result =
+      client_->AllocateChunk("/a/b/c.txt", 0, handle, primary, secondaries);
+
+  EXPECT_TRUE(result);
+  EXPECT_EQ(handle, "chunk-1001");
+  EXPECT_EQ(primary, "192.168.0.101:50051");
+  EXPECT_EQ(secondaries.size(), 2);
+}
+
+TEST_F(ClientTest, AllocateChunkFailTwiceSuccessLast) {
+  auto mock_master_comm = std::make_unique<MockClientMasterCommunicator>();
+  auto mock_cs_comm = std::make_unique<MockClientChunkServerCommunicator>();
+  EXPECT_CALL(*mock_master_comm, AllocateChunk(_, _, _))
+      .Times(3)
+      .WillOnce([](::grpc::ClientContext* context,
+                   const ::mini_fs::AllocateChunkRequest& request,
+                   ::mini_fs::AllocateChunkReply* response) {
+        response->set_success(false);
+        return ::grpc::Status::OK;
+      })
+      .WillOnce([](::grpc::ClientContext* context,
+                   const ::mini_fs::AllocateChunkRequest& request,
+                   ::mini_fs::AllocateChunkReply* response) {
+        response->set_success(false);
+        return ::grpc::Status::OK;
+      })
+      .WillOnce([](::grpc::ClientContext* context,
+                   const ::mini_fs::AllocateChunkRequest& request,
+                   ::mini_fs::AllocateChunkReply* response) {
+        response->set_chunk_handle("chunk-1000");
+        response->set_primary_location("192.168.0.101:50051");
+        response->set_success(true);
+        return ::grpc::Status::OK;
+      });
+
+  client_ = std::make_unique<mini_fs::Client>(std::move(mock_master_comm),
+                                              std::move(mock_cs_comm),
+                                              "192.168.1.100:50051", 0);
+
+  std::string handle, primary;
+  std::vector<std::string> secondaries;
+  bool result =
+      client_->AllocateChunk("/a/b/c.txt", 0, handle, primary, secondaries);
   EXPECT_TRUE(result);
 }
 
@@ -238,15 +267,8 @@ TEST_F(ClientTest, WriteFileSuccess) {
                    const ::mini_fs::CreateFileRequest& request,
                    ::mini_fs::CreateFileReply* response) {
         EXPECT_EQ(request.filename(), "/a/b/c.txt");
-
-        response->set_chunk_handle("chunk-1001");
-        response->add_replica_locations("192.168.0.101:50051");
-        response->add_replica_locations("192.168.0.102:50051");
-        response->add_replica_locations("192.168.0.103:50051");
-
         // Set success flag to true.
         response->set_success(true);
-
         return ::grpc::Status::OK;
       });
 
