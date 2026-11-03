@@ -69,7 +69,7 @@ TEST_F(MasterIntegrationTest, CrashAndRecoverSuccessfully) {
       master.SendHeartbeat(&hb_ctx, &hb_req, &hb_rep);
     }
 
-    // 模擬 Client 發送 RPC 建立檔案
+    // 1. 模擬 Client 發送 RPC 建立檔案 Namespace
     ::grpc::ServerContext context1;
     mini_fs::CreateFileRequest req1;
     req1.set_filename("/test1.txt");
@@ -77,7 +77,19 @@ TEST_F(MasterIntegrationTest, CrashAndRecoverSuccessfully) {
     master.CreateFile(&context1, &req1, &rep1);
 
     EXPECT_TRUE(rep1.success());
+
+    // 2. 🌟 關鍵修正：模擬 Client 進行第二階段，要求配發 Chunk 0
+    ::grpc::ServerContext alloc_context;
+    mini_fs::AllocateChunkRequest alloc_req;
+    alloc_req.set_filename("/test1.txt");
+    alloc_req.set_chunk_index(0);
+    mini_fs::AllocateChunkReply alloc_rep;
+    master.AllocateChunk(&alloc_context, &alloc_req, &alloc_rep);
+
+    EXPECT_TRUE(alloc_rep.success());
+    EXPECT_FALSE(alloc_rep.chunk_handle().empty());
   }
+
   // 💀 關鍵點：離開這個大括號，master 物件被解構，
   // Namespace 記憶體全毀，但 WAL 檔案已經留在硬碟上了！
 

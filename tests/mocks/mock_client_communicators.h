@@ -23,6 +23,10 @@ class MockClientMasterCommunicator : public ClientMasterCommunicator {
               (::grpc::ClientContext*, const mini_fs::DeleteFileRequest&,
                ::mini_fs::DeleteFileReply*),
               (override));
+  MOCK_METHOD(::grpc::Status, AllocateChunk,
+              (::grpc::ClientContext*, const mini_fs::AllocateChunkRequest&,
+               ::mini_fs::AllocateChunkReply*),
+              (override));
 };
 
 class MockClientChunkServerCommunicator : public ClientChunkServerCommunicator {

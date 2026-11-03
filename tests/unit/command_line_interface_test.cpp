@@ -28,8 +28,6 @@ class CommandLineInterfaceTest : public ::testing::Test {
     EXPECT_CALL(*mock_master_comm, CreateFile(_, _, _))
         .WillRepeatedly([](auto, auto, auto response) {
           response->set_success(true);
-          response->set_chunk_handle("mock-chunk-001");
-          response->add_replica_locations("127.0.0.1:50052");
           return grpc::Status::OK;
         });
 

@@ -31,8 +31,11 @@ Master::Master(std::unique_ptr<IWALManager> wal_manager,
       if (record.action() == mini_fs::WALRecord::ACTION_CREATE_FILE) {
         if (record.file_name().empty()) continue;
 
-        MetadataNode* node =
-            namespace_manager_.CreateNode(record.file_name(), NodeType::FILE);
+        MetadataNode* node = namespace_manager_.FindNode(record.file_name());
+        if (!node) {
+          node =
+              namespace_manager_.CreateNode(record.file_name(), NodeType::FILE);
+        }
         if (!node) continue;
 
         if (record.chunk_handle().empty()) continue;
@@ -185,31 +188,7 @@ void Master::SweepOnce() {
                                   ::mini_fs::CreateFileReply* response) {
   std::string file_name = request->filename();
 
-  int32_t chunk_index = request->chunkindex();
-
-  // TODO(Refactor): Resolve Semantic Overloading in CreateFile RPC
-  //
-  // Design Note:
-  // Currently, this RPC merges "file creation" and "chunk allocation" into a
-  // single operation. The 'chunk_index' field was initially intended for
-  // appending subsequent chunks. However, to adhere to the Single
-  // Responsibility Principle (SRP), we currently enforce a guard (chunk_index
-  // == 0) to restrict this RPC purely to initial file creation.
-  //
-  // Future Plan:
-  // In the upcoming refactoring phase, this overloaded RPC will be decoupled
-  // into two distinct interfaces:
-  // 1. CreateFile(filename): Solely responsible for creating the namespace
-  // metadata node.
-  // 2. AllocateChunk(filename, chunk_index): Dedicated to provisioning space on
-  // ChunkServers.
-  if (chunk_index != 0) {
-    LOG_ERROR("[Master] CreateFile should start with chunk_index 0");
-    response->set_success(false);
-    return ::grpc::Status(::grpc::StatusCode::INVALID_ARGUMENT,
-                          "New file must start at chunk index 0");
-  }
-
+  // 1. create a node in namespace tree.
   MetadataNode* newNode =
       namespace_manager_.CreateNode(file_name, NodeType::FILE);
   if (!newNode) {
@@ -218,7 +197,86 @@ void Master::SweepOnce() {
                           "File already exists");
   }
 
-  // Pick out servers alive
+  // write to WAL
+  {
+    mini_fs::WALRecord record;
+    record.set_action(mini_fs::WALRecord::ACTION_CREATE_FILE);
+    record.set_file_name(file_name);
+    record.set_timestamp(static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            time_provider_().time_since_epoch())
+            .count()));
+    if (!wal_manager_->AppendLog(record)) {
+      return ::grpc::Status(grpc::StatusCode::INTERNAL, "The disk is full");
+    }
+  }
+
+  // setup response
+  response->set_success(true);
+  LOG_INFO("[Master] The flie "
+           << file_name << " has been successfully created in namespace.");
+
+  return ::grpc::Status::OK;
+}
+
+::grpc::Status Master::AllocateChunk(
+    grpc::ServerContext* context, const mini_fs::AllocateChunkRequest* request,
+    mini_fs::AllocateChunkReply* reply) {
+  std::string file_name = request->filename();
+  int32_t chunk_index = request->chunk_index();
+
+  MetadataNode* node = namespace_manager_.FindNode(file_name);
+  if (!node) {
+    reply->set_success(false);
+    return ::grpc::Status(::grpc::StatusCode::NOT_FOUND, "File not found");
+  }
+
+  // 2. check if the input chunk_index is valid
+  if (chunk_index < node->chunk_handles.size()) {
+    // 🌟 冪等重試 (Idempotent Retry)：Client 之前可能遇到了
+    // Timeout，直接回傳既有配發結果
+    std::string existing_handle = node->chunk_handles[chunk_index];
+    std::vector<std::string> existing_replicas;
+
+    {
+      // 使用 shared_lock (讀取鎖) 來保護對 chunk_handler_replica_map_
+      // 的並發讀取
+      std::shared_lock<std::shared_mutex> lock(mtx_);
+      auto it = chunk_handler_replica_map_.find(existing_handle);
+      if (it != chunk_handler_replica_map_.end()) {
+        existing_replicas = it->second;
+      }
+    }
+
+    // 防呆：如果 Metadata 有紀錄 handle 卻沒有 Replica 列表，代表內部狀態異常
+    if (existing_replicas.empty()) {
+      LOG_ERROR("[Master] Metadata corruption: No replicas found for chunk "
+                << existing_handle);
+      reply->set_success(false);
+      return ::grpc::Status(::grpc::StatusCode::INTERNAL,
+                            "Metadata corruption");
+    }
+
+    reply->set_success(true);
+    reply->set_chunk_handle(existing_handle);
+    reply->set_primary_location(existing_replicas[0]);  // 依照我們當初配發的邏輯，第一台即為預設
+                                                        // Primary
+
+    for (size_t i = 1; i < existing_replicas.size(); ++i) {
+      reply->add_secondary_locations(existing_replicas[i]);
+    }
+
+    LOG_INFO("[Master] Idempotent retry: Returned already allocated chunk "
+             << existing_handle << " for file " << file_name << " at index "
+             << chunk_index);
+    return ::grpc::Status::OK;
+  } else if (chunk_index > node->chunk_handles.size()) {
+    // 不允許跳號配發 Chunk (例如 0 還沒配發就要求配發 1)
+    reply->set_success(false);
+    return ::grpc::Status(::grpc::StatusCode::OUT_OF_RANGE,
+                          "Chunk index out of sequence");
+  }
+
   std::vector<std::string> alive_servers;
   {
     std::unique_lock<std::shared_mutex> lock(mtx_);
@@ -227,25 +285,30 @@ void Master::SweepOnce() {
     }
   }
 
-  // confirm if the alive server is enough
   if (alive_servers.size() < 3) {
     LOG_WARN("[Master] Warning: The available ChunkServer is not enough ("
              << alive_servers.size() << "/3)");
-    response->set_success(false);
-    return ::grpc::Status::OK;
+    reply->set_success(false);
+    return ::grpc::Status(::grpc::StatusCode::UNAVAILABLE,
+                          "Not enough chunkservers");
   }
 
-  // generate the globally unique id for the chunk.
+  // 簡化實作：取前三台 (實務上可以做 Random Shuffle 避免集中負載)
+  std::vector<std::string> chosen_servers(alive_servers.begin(),
+                                          alive_servers.begin() + 3);
+
+  // 4. 產生全域唯一的 Chunk Handle
   uint64_t handle = nextChunkHandle_.fetch_add(1);
   std::string handle_str = "ch-" + std::to_string(handle);
 
+  // 5. 寫入 WAL (我們暫時沿用 ACTION_CREATE_FILE 作為附加上去的操作)
   {
     mini_fs::WALRecord record;
+    // 💡 未來建議在 WALRecord proto 裡面新增 ACTION_ALLOCATE_CHUNK 來區分
     record.set_action(mini_fs::WALRecord::ACTION_CREATE_FILE);
     record.set_file_name(file_name);
     record.set_chunk_handle(handle_str);
-    // fix integration test!
-    for (const auto& loc : alive_servers) {
+    for (const auto& loc : chosen_servers) {
       record.add_replica_locations(loc);
     }
     record.set_timestamp(static_cast<uint64_t>(
@@ -256,19 +319,26 @@ void Master::SweepOnce() {
       return ::grpc::Status(grpc::StatusCode::INTERNAL, "The disk is full");
     }
   }
-  newNode->chunk_handles.push_back(handle_str);
 
-  // setup response
-  response->set_success(true);
-  response->set_chunk_handle(handle_str);
-
-  for (int idx = 0; idx < alive_servers.size(); ++idx) {
-    response->add_replica_locations(alive_servers[idx]);
-    chunk_handler_replica_map_[handle_str].push_back(alive_servers[idx]);
+  // 6. 更新 Master 記憶體中的 Metadata
+  node->chunk_handles.push_back(handle_str);
+  {
+    std::unique_lock<std::shared_mutex> lock(mtx_);
+    for (const auto& loc : chosen_servers) {
+      chunk_handler_replica_map_[handle_str].push_back(loc);
+    }
   }
-  LOG_INFO("[Master] The flie "
-           << file_name << " has been successfully created, allocated Chunk: "
-           << handle_str);
+
+  // 7. 回傳結果，明確指定 Primary 與 Secondary
+  reply->set_success(true);
+  reply->set_chunk_handle(handle_str);
+  reply->set_primary_location(chosen_servers[0]);  // 指定第一台為 Primary
+  for (size_t i = 1; i < chosen_servers.size(); ++i) {
+    reply->add_secondary_locations(chosen_servers[i]);
+  }
+
+  LOG_INFO("[Master] Allocated chunk " << handle_str << " for file "
+                                       << file_name);
   return ::grpc::Status::OK;
 }
 

@@ -145,8 +145,7 @@ TEST_F(MiniFSEndToEndTest, EndToEndFileCreationAndReadWrite) {
                                      grpc::InsecureChannelCredentials());
   Client client(std::make_unique<GrpcClientMasterCommunicator>(channel),
                 std::make_unique<GrpcClientChunkServerCommunicator>(),
-                "Integration-Client",
-                1000);  // 縮短重試等待時間為 1 秒
+                "Integration-Client", 1000);
 
   std::string file_name = "/integration/c.txt";
   std::string chunk_handle;
@@ -155,29 +154,36 @@ TEST_F(MiniFSEndToEndTest, EndToEndFileCreationAndReadWrite) {
   std::string primary_ip;
   std::vector<std::string> secondary_ips;
 
-  // [Act & Assert] Use program auto-check instead of manually viewing LOGs
+  // [Act & Assert]
 
-  // 1. Create a file
+  // 1. Create a file (Phase 1: Namespace node)
   bool create_success = client.CreateFile(file_name);
-  ASSERT_TRUE(create_success) << "File creation failed! Possibly Master didn't "
-                                 "receive enough Heartbeats";
+  ASSERT_TRUE(create_success) << "File creation failed!";
 
+  // 2. 🌟 新增這段：Allocate Chunk (Phase 2: Space allocation)
+  bool alloc_success = client.AllocateChunk(file_name, 0, chunk_handle,
+                                            primary_ip, secondary_ips);
+  ASSERT_TRUE(alloc_success) << "Failed to allocate chunk! Possibly Master "
+                                "didn't receive enough Heartbeats";
+  ASSERT_FALSE(primary_ip.empty())
+      << "Master returned empty Primary IP during allocation!";
+
+  // 3. Write data to the allocated chunk
   size_t offset = 0;
   ::grpc::Status status = client.WriteFile(file_name, write_data, offset);
   ASSERT_TRUE(status.ok()) << "Failed to write to ChunkServer!";
 
-  // 🌟 新增這段：讀取之前，先去問 Master 這個檔案的第 0 個 Chunk 在哪裡？
+  // 4. (保持原本行為) 讀取之前，先去問 Master 這個檔案的第 0 個 Chunk 在哪裡
   bool get_loc_success = client.GetChunkLocationFromMaster(
       file_name, 0, chunk_handle, primary_ip, secondary_ips);
   ASSERT_TRUE(get_loc_success) << "Failed to get chunk location for reading!";
-  ASSERT_FALSE(primary_ip.empty()) << "Primary IP is empty!";
 
-  // 4. Read data (現在 primary_ip 和 chunk_handle 有真正的值了！)
+  // 5. Read data from the ChunkServer
   bool read_success = client.FetchDataFromChunkServer(
       primary_ip, chunk_handle, 0, write_data.length(), out_data);
   ASSERT_TRUE(read_success) << "Failed to read from ChunkServer!";
 
-  // 5. Ultimate verification: The read string must equal the written string!
+  // 6. Ultimate verification
   EXPECT_EQ(out_data, write_data);
   LOG_INFO(
       ">>> 🎉 Perfect! Passed the integration test! Read and written data are "
@@ -202,15 +208,20 @@ TEST_F(MiniFSEndToEndTest, EndToEndLazyDeletionAndReclamation) {
   bool create_success = client.CreateFile(file_name);
   ASSERT_TRUE(create_success) << "Failed to create file for deletion test.";
 
+  // 2. 🌟 新增這段：Client allocate chunk (Phase 2)
+  std::string chunk_handle;
+  std::string primary_ip;
+  std::vector<std::string> secondary_ips;
+  bool alloc_success = client.AllocateChunk(file_name, 0, chunk_handle,
+                                            primary_ip, secondary_ips);
+  ASSERT_TRUE(alloc_success) << "Failed to allocate chunk for deletion test.";
+
   size_t offset = 0;
   ::grpc::Status status = client.WriteFile(file_name, write_data, offset);
   ASSERT_TRUE(status.ok()) << "Failed to write data to ChunkServers.";
 
   // 2. Acquired allocated chunk handle, and allocate the created file is
   // already in the disk
-  std::string chunk_handle;
-  std::string primary_ip;
-  std::vector<std::string> secondary_ips;
   bool get_loc = client.GetChunkLocationFromMaster(file_name, 0, chunk_handle,
                                                    primary_ip, secondary_ips);
   ASSERT_TRUE(get_loc);

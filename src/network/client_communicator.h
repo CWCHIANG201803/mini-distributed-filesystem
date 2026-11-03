@@ -29,6 +29,12 @@ class GrpcClientMasterCommunicator : public ClientMasterCommunicator {
     return stub_->DeleteFile(context, request, reply);
   }
 
+  grpc::Status AllocateChunk(grpc::ClientContext* context,
+                             const mini_fs::AllocateChunkRequest& request,
+                             mini_fs::AllocateChunkReply* reply) override {
+    return stub_->AllocateChunk(context, request, reply);
+  }
+
  private:
   std::unique_ptr<mini_fs::MasterService::Stub> stub_;
 };
