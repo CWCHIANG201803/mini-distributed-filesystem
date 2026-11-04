@@ -13,6 +13,10 @@ service MasterService {
     rpc AllocateChunk(AllocateChunkRequest) returns (AllocateChunkReply) {}
     rpc GetChunkLocation(GetChunkLocationRequest) returns (GetChunkLocationReply) {}
     rpc DeleteFile(DeleteFileRequest) returns (DeleteFileReply) {}
+
+    rpc CreateSnapshot(SnapshotRequest) returns (SnapshotResponse) {}
+
+    rpc ReportCloneComplete(ReportCloneCompleteRequest) returns (ReportCloneCompleteReply) {}
 }
 
 // ChunkServer sends to Master
@@ -75,6 +79,25 @@ message DeleteFileReply {
     bool success = 1;
 }
 
+message SnapshotRequest {
+    string source_path = 1;
+    string target_path = 2;
+}
+
+message SnapshotResponse {
+    bool success = 1;
+}
+
+message ReportCloneCompleteRequest {
+    string chunkserver_id = 1;
+    string new_chunk_handle = 2;
+    bool success = 3; // true if disk clone succeeded, false if I/O failed
+}
+
+message ReportCloneCompleteReply {
+    bool success = 1;
+}
+
 // ===================================================================
 //                      CHUNKSERVER NODE API
 // ===================================================================
@@ -84,6 +107,9 @@ service ChunkServerService {
     rpc ReadChunk(ReadChunkRequest) returns (ReadChunkReply) {}
     rpc PushData(stream PushDataRequest) returns (PushDataReply) {}
     rpc GrantLease(GrantLeaseRequest) returns (GrantLeaseReply) {}
+
+    // [新增] Master 驅動 ChunkServer 進行本地複製 (CoW)
+    rpc CloneChunk(CloneChunkRequest) returns (CloneChunkReply) {}
 }
 
 message WriteChunkRequest {
@@ -131,5 +157,14 @@ message GrantLeaseRequest {
 }
 
 message GrantLeaseReply {
+    bool success = 1;
+}
+
+message CloneChunkRequest {
+    string original_chunk_handle = 1;
+    string new_chunk_handle = 2;
+}
+
+message CloneChunkReply {
     bool success = 1;
 }
