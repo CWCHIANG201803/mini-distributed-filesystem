@@ -1,34 +1,102 @@
 #include "chunk_manager.h"
 
 namespace mini_fs {
-ChunkManager::ChunkManager() {}
+ChunkManager::ChunkManager() : next_chunk_handle_(1000) {}
 
 std::string ChunkManager::AllocateNewChunk(
     const std::vector<std::string>& chosen_servers) {
-  return "";
+  if (chosen_servers.size() < 3) {
+    return "";
+  }
+
+  uint64_t handle = next_chunk_handle_.fetch_add(1);
+  std::string handle_str = "ch-" + std::to_string(handle);
+
+  {
+    std::unique_lock<std::shared_mutex> lock(mtx_);
+    for (const auto& loc : chosen_servers) {
+      chunk_replica_map_[handle_str].push_back(loc);
+    }
+
+    chunk_ref_counts_[handle_str] = 1;
+  }
+
+  return handle_str;
 }
 
 std::optional<std::vector<std::string>> ChunkManager::GetReplicas(
-    const std::string& file_name) const {
-  return std::nullopt;
+    const std::string& chunk_handle) {
+  std::shared_lock<std::shared_mutex> lock(mtx_);
+
+  auto it = chunk_replica_map_.find(chunk_handle);
+  if (it == chunk_replica_map_.end() || it->second.empty()) {
+    return std::nullopt;
+  }
+
+  return it->second;
 }
 
 void ChunkManager::DecrementRefCount(const std::vector<std::string>& handles) {
-  return;
+  std::unique_lock<std::shared_mutex> lock(mtx_);
+  for (const auto& chunk_handle : handles) {
+    auto it = chunk_ref_counts_.find(chunk_handle);
+
+    if (it == chunk_ref_counts_.end() || it->second <= 0) {
+      continue;
+    }
+
+    it->second--;
+
+    if (it->second == 0) {
+      orphan_chunks_pool_.push_back(chunk_handle);
+      chunk_replica_map_.erase(chunk_handle);
+      chunk_leases_.erase(chunk_handle);
+      chunk_ref_counts_.erase(chunk_handle);
+    }
+  }
 }
 
 void ChunkManager::IncrementRefCount(const std::vector<std::string>& handles) {
-  return;
+  std::unique_lock<std::shared_mutex> lock(mtx_);
+  for (const auto& chunk_handle : handles) {
+    if (!chunk_replica_map_.count(chunk_handle)) {
+      continue;
+    }
+    chunk_ref_counts_[chunk_handle]++;
+  }
 }
-std::vector<std::string> ChunkManager::PopOrphanChunks(uint32_t refCnt) {
-  return {};
+
+std::vector<std::string> ChunkManager::PopOrphanChunks(uint32_t limit) {
+  std::vector<std::string> orphans;
+  {
+    std::unique_lock<std::shared_mutex> lock(mtx_);
+    while (!orphan_chunks_pool_.empty() && orphans.size() < limit) {
+      orphans.push_back(orphan_chunks_pool_.front());
+      orphan_chunks_pool_.pop_front();
+    }
+  }
+  return orphans;
 }
+
 void ChunkManager::UpdateLease(const std::string& chunk_handle,
-                               LeaseInfo& info) {
-  return;
+                               const LeaseInfo& info) {
+  // chunk_leases_
+  {
+    std::unique_lock<std::shared_mutex> lock(mtx_);
+    if (!chunk_replica_map_.count(chunk_handle)) {
+      return;
+    }
+
+    chunk_leases_[chunk_handle] = info;
+  }
 }
 std::optional<LeaseInfo> ChunkManager::GetLease(
     const std::string& chunk_handle) {
-  return std::nullopt;
+  std::shared_lock<std::shared_mutex> lock(mtx_);
+  auto it = chunk_leases_.find(chunk_handle);
+  if (it == chunk_leases_.end()) {
+    return std::nullopt;
+  }
+  return it->second;
 }
 }  // namespace mini_fs
