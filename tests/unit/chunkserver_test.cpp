@@ -6,6 +6,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <future>
 
 #include "chunkserver/chunkserver.h"
 #include "fs/file_system.h"
@@ -18,6 +19,7 @@ using ::testing::Return;
 using ::testing::SetArgReferee;
 
 #include "mocks/mock_chunkserver_communicators.h"
+#include "mocks/mock_file_system.h"
 #include "mocks/mock_push_data_stream.h"
 
 namespace mini_fs {
@@ -251,21 +253,6 @@ TEST_F(ChunkServerTest, PushData_ReturnsError_WhenForwardingFails) {
 }
 
 // ========= ChunkServerTest End =========
-
-// 1. 製造假硬碟 (MockFileSystem)
-class MockFileSystem : public IFileSystem {
- public:
-  MOCK_METHOD(bool, WriteFile,
-              (const std::string& chunk_handle, int offset,
-               const std::string& data),
-              (override));
-  MOCK_METHOD(bool, ReadChunkData,
-              (const std::string& chunk_handle, int offset, int length,
-               std::string& out_data),
-              (override));
-  MOCK_METHOD(bool, DeleteChunk, (const std::string& chunk_handle), (override));
-};
-
 // 2. 測試治具
 class ChunkServerWriteTest : public ::testing::Test {
  protected:
@@ -443,4 +430,159 @@ TEST_F(ChunkServerReadTest, ReadChunkSuccess) {
   EXPECT_TRUE(reply.success());
   EXPECT_EQ(reply.data(), "FakeDataFromMock");
 }
+
+// ===================================================================
+// Test Fixture for Async I/O Worker Pool (Clone/Snapshot)
+// ===================================================================
+class ChunkServerCloneTest : public ::testing::Test {
+ protected:
+  std::shared_ptr<MockFileSystem> mock_fs_;
+  MockChunkServerMasterCommunicator* mock_master_comm_;
+  std::unique_ptr<ChunkServer> chunk_server_;
+
+  void SetUp() override {
+    mock_fs_ = std::make_shared<MockFileSystem>();
+
+    auto mock_comm = std::make_unique<MockChunkServerMasterCommunicator>();
+    mock_master_comm_ = mock_comm.get();  // 保留指標以設定 EXPECT_CALL
+
+    // 注入 Mock 依賴，並指定啟用 2 個 I/O Worker
+    chunk_server_ = std::make_unique<ChunkServer>(
+        std::move(mock_comm),
+        std::make_unique<MockChunkServerPeerCommunicator>(),
+        "192.168.1.100:50051", mock_fs_,
+        []() { return std::chrono::steady_clock::now(); }, 2);
+  }
+};
+
+// 測試：驗證 CloneChunk RPC 是 Non-blocking 且會在背景成功回報 Master
+TEST_F(ChunkServerCloneTest,
+       CloneChunk_IsNonBlocking_And_ReportsToMasterAsync) {
+  // [Arrange]
+  mini_fs::CloneChunkRequest req;
+  req.set_original_chunk_handle("chunk-A");
+  req.set_new_chunk_handle("chunk-A-cow");
+
+  mini_fs::CloneChunkReply rep;
+  grpc::ServerContext context;
+
+  std::promise<void> task_executed_promise;
+  std::future<void> task_executed_future = task_executed_promise.get_future();
+
+  // 1. 設定 MockFileSystem 預期行為：
+  // 模擬底層硬碟複製是一個需要耗時 20 毫秒的 Blocking I/O
+  EXPECT_CALL(*mock_fs_, CopyChunk("chunk-A", "chunk-A-cow"))
+      .WillOnce([](const std::string&, const std::string&) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        return true;  // 模擬複製成功
+      });
+
+  // 2. 設定 MockMasterCommunicator 預期行為：
+  // 預期 Worker 複製完畢後，會主動呼叫 ReportCloneComplete 告訴 Master
+  EXPECT_CALL(*mock_master_comm_,
+              ReportCloneComplete(testing::_, testing::_, testing::_))
+      .WillOnce([&task_executed_promise](
+                    ::grpc::ClientContext*,
+                    const ::mini_fs::ReportCloneCompleteRequest& report_req,
+                    ::mini_fs::ReportCloneCompleteReply*) {
+        // 驗證回報的內容是否正確
+        EXPECT_EQ(report_req.new_chunk_handle(), "chunk-A-cow");
+        EXPECT_TRUE(report_req.success());
+
+        // 觸發 Promise，通知測試的主執行緒「非同步任務已完全走完」
+        task_executed_promise.set_value();
+        return ::grpc::Status::OK;
+      });
+
+  // [Act]
+  // 記錄呼叫 RPC 前的時間
+  auto start_time = std::chrono::steady_clock::now();
+
+  // 模擬 gRPC Worker 接收到請求 (這會把 Lambda 塞進 Queue)
+  ::grpc::Status status = chunk_server_->CloneChunk(&context, &req, &rep);
+
+  auto end_time = std::chrono::steady_clock::now();
+  auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        end_time - start_time)
+                        .count();
+
+  // [Assert]
+  // 驗證 1: RPC 呼叫本身是成功的，且立刻回覆 Master 收到指令
+  EXPECT_TRUE(status.ok());
+  EXPECT_TRUE(rep.success());
+
+  // 驗證 2: 絕對的 Non-blocking 證明
+  // 由於底層 I/O 被 Mock sleep 了 50ms，如果主執行緒有任何卡頓，耗時一定大於
+  // 50ms 要求耗時必須小於 10ms，證明 Queue 成功解耦了執行緒
+  EXPECT_LT(elapsed_ms, 10) << "The RPC handler blocked the thread!";
+
+  // 驗證 3: 等待非同步任務實際執行完畢 (防止測試提早結束導致 Worker 崩潰)
+  // 設定 1 秒的 Timeout，避免 Queue 寫爛時 CI 伺服器死鎖
+  std::future_status wait_status =
+      task_executed_future.wait_for(std::chrono::seconds(1));
+  EXPECT_EQ(wait_status, std::future_status::ready)
+      << "Async worker failed to process the job in time.";
+}
+
+TEST_F(ChunkServerCloneTest, GracefulShutdown_DoesNotDeadlock) {
+  // [Arrange]
+  // Fixture 的 SetUp 已經幫我們建立好了 chunk_server_ (包含 2 個背景 jthread)
+
+  // 故意塞入一個會稍微耗時的任務，確保 Worker 正在運作中
+  chunk_server_->EnqueueIOTask(
+      []() { std::this_thread::sleep_for(std::chrono::milliseconds(10)); });
+
+  // [Act & Assert]
+  // 主動提早銷毀 ChunkServer 物件
+  // 如果 IOWorkerLoop 的 stop_token 處理有瑕疵（例如沒正確喚醒 CV），
+  // 這裡的 reset() 就會因為 jthread::join() 等不到執行緒結束而永久卡死
+  // (Deadlock)。 只要這行能順利執行完畢且不
+  // Timeout，就證明優雅關機實作是完美的。
+  chunk_server_.reset();
+
+  SUCCEED() << "ChunkServer destroyed successfully without blocking.";
+}
+
+TEST_F(ChunkServerCloneTest, ConcurrencyStressTest_NoTaskLost) {
+  std::atomic<int> completed_tasks{0};
+  const int num_producers = 4;
+  const int tasks_per_producer = 100;
+  const int total_expected_tasks = num_producers * tasks_per_producer;
+
+  // [Act] 建立 4 條併發的發送端執行緒，狂塞任務
+  std::vector<std::thread> producers;
+  for (int i = 0; i < num_producers; ++i) {
+    producers.emplace_back([this, &completed_tasks, tasks_per_producer]() {
+      for (int j = 0; j < tasks_per_producer; ++j) {
+        chunk_server_->EnqueueIOTask([&completed_tasks]() {
+          // 背景 I/O Worker 取出任務後，增加計數
+          completed_tasks.fetch_add(1, std::memory_order_relaxed);
+        });
+      }
+    });
+  }
+
+  // 等待所有發送端把任務「塞完」
+  for (auto& t : producers) {
+    t.join();
+  }
+
+  // [Assert] 等待背景 I/O Workers 把這 400 個任務「做完」
+  // 設定 2 秒鐘的 Timeout 防止無限等待
+  auto start_time = std::chrono::steady_clock::now();
+  bool all_done = false;
+
+  while (std::chrono::steady_clock::now() - start_time <
+         std::chrono::seconds(2)) {
+    if (completed_tasks.load() == total_expected_tasks) {
+      all_done = true;
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+
+  EXPECT_TRUE(all_done) << "Completed tasks: " << completed_tasks.load()
+                        << " / " << total_expected_tasks;
+}
+
 }  // namespace mini_fs

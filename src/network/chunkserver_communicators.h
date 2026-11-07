@@ -18,6 +18,13 @@ class GrpcChunkServerMasterCommunicator : public ChunkServerMasterCommunicator {
     return stub_->SendHeartbeat(context, request, reply);
   }
 
+  grpc::Status ReportCloneComplete(
+      grpc::ClientContext* context,
+      const mini_fs::ReportCloneCompleteRequest& request,
+      mini_fs::ReportCloneCompleteReply* reply) override {
+    return stub_->ReportCloneComplete(context, request, reply);
+  }
+
  private:
   std::unique_ptr<mini_fs::MasterService::Stub> stub_;
 };
