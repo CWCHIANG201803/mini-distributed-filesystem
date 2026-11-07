@@ -11,13 +11,17 @@ ChunkServer::ChunkServer(
     std::unique_ptr<ChunkServerMasterCommunicator> master_comm,
     std::unique_ptr<ChunkServerPeerCommunicator> peer_comm,
     const std::string& serverAddress, std::shared_ptr<IFileSystem> fs,
-    TimeProvider time_provider)
+    TimeProvider time_provider, uint32_t io_thread_count)
     : master_comm_(std::move(master_comm)),
       peer_comm_(std::move(peer_comm)),
       serverAddress_(serverAddress),
       fs_(fs),
       time_provider_(std::move(time_provider)) {
   LOG_INFO("[ChunkServer] Init the chunk server " << serverAddress_);
+
+  for (uint32_t i = 0; i < io_thread_count; ++i) {
+    io_workers_.emplace_back([this](std::stop_token st) { IOWorkerLoop(st); });
+  }
 }
 
 bool ChunkServer::SendHeartbeatOnce() {
@@ -262,6 +266,94 @@ void ChunkServer::Stop() { heartbeat_thread_.request_stop(); }
 
   LOG_INFO("[ChunkServer] Successfully processed PushData Stream!");
   return ::grpc::Status::OK;
+}
+
+::grpc::Status ChunkServer::CloneChunk(
+    ::grpc::ServerContext* context, const ::mini_fs::CloneChunkRequest* request,
+    ::mini_fs::CloneChunkReply* response) {
+  std::string src_handle = request->original_chunk_handle();
+  std::string dest_handle = request->new_chunk_handle();
+
+  if (src_handle.empty() || dest_handle.empty()) {
+    return ::grpc::Status(::grpc::StatusCode::INVALID_ARGUMENT,
+                          "Missing chunk handles");
+  }
+
+  // 🌟 Command Pattern: 透過 Lambda 捕獲狀態，將執行邏輯完全封裝
+  auto task = [this, src_handle, dest_handle]() {
+    LOG_INFO("[ChunkServer IO] Start cloning " << src_handle << " to "
+                                               << dest_handle);
+
+    // 1. 執行耗時的硬碟 I/O
+    bool success = this->fs_->CopyChunk(src_handle, dest_handle);
+
+    if (!success) {
+      LOG_ERROR("[ChunkServer IO] Failed to clone " << src_handle << " to "
+                                                    << dest_handle);
+      return;
+    }
+
+    LOG_INFO("[ChunkServer IO] Successfully cloned " << src_handle << " to "
+                                                     << dest_handle);
+
+    // 2. 執行回報邏輯
+    ::grpc::ClientContext ctx;
+    mini_fs::ReportCloneCompleteRequest rep_req;
+    rep_req.set_chunkserver_id(this->serverAddress_);
+    rep_req.set_new_chunk_handle(dest_handle);
+    rep_req.set_success(true);
+
+    mini_fs::ReportCloneCompleteReply rep_reply;
+    ::grpc::Status status =
+        this->master_comm_->ReportCloneComplete(&ctx, rep_req, &rep_reply);
+
+    if (!status.ok()) {
+      LOG_ERROR("[ChunkServer IO] Failed to report clone completion for "
+                << dest_handle);
+    }
+  };
+
+  // 將打包好的任務推入佇列，立即返回
+  EnqueueIOTask(std::move(task));
+
+  response->set_success(true);
+  return ::grpc::Status::OK;
+}
+
+// 🌟 推入任務
+void ChunkServer::EnqueueIOTask(std::function<void()> task) {
+  {
+    std::lock_guard<std::mutex> lock(queue_mutex_);
+    io_queue_.push(std::move(task));
+  }
+  queue_cv_.notify_one();
+}
+
+// 🌟 極致純粹的 Worker Loop (consumer)
+void ChunkServer::IOWorkerLoop(std::stop_token stoken) {
+  while (!stoken.stop_requested()) {
+    std::function<void()> task;
+
+    {
+      std::unique_lock<std::mutex> lock(queue_mutex_);
+      // 收到 stop_requested 時自動喚醒並回傳 false
+      bool wait_success =
+          queue_cv_.wait(lock, stoken, [this]() { return !io_queue_.empty(); });
+
+      if (!wait_success) {
+        break;
+      }
+
+      task = std::move(io_queue_.front());
+      io_queue_.pop();
+    }
+
+    // Worker 脫離 lock 範圍後，只負責無腦執行 ()
+    // 它完全不需要知道 fs_ 或 master_comm_ 的存在
+    if (task) {
+      task();
+    }
+  }
 }
 
 }  // namespace mini_fs

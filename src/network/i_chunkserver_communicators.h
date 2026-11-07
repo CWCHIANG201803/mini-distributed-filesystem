@@ -37,6 +37,10 @@ class ChunkServerMasterCommunicator {
   virtual grpc::Status SendHeartbeat(grpc::ClientContext* context,
                                      const mini_fs::HeartbeatRequest& request,
                                      mini_fs::HeartbeatReply* reply) = 0;
+  virtual grpc::Status ReportCloneComplete(
+      grpc::ClientContext* context,
+      const mini_fs::ReportCloneCompleteRequest& request,
+      mini_fs::ReportCloneCompleteReply* reply) = 0;
 };
 
 class ChunkServerPeerCommunicator {

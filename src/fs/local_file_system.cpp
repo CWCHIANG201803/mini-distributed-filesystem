@@ -175,6 +175,24 @@ bool LocalFileSystem::DeleteChunk(const std::string& chunk_handle) {
   return true;
 }
 
+bool LocalFileSystem::CopyChunk(const std::string& src_handle,
+                                const std::string& dest_handle) {
+  fs::path src_path = GetFullPath(src_handle);
+  fs::path dest_path = GetFullPath(dest_handle);
+
+  // 直接重用你寫好的 CopyFile 邏輯
+  bool success = CopyFile(src_path, dest_path);
+
+  if (success) {
+    LOG_INFO("[LocalFS] Successfully copied chunk to " << dest_handle);
+  } else {
+    LOG_ERROR("[LocalFS] Failed to copy chunk from " << src_handle << " to "
+                                                     << dest_handle);
+  }
+
+  return false;
+}
+
 std::string LocalFileSystem::GetFullPath(
     const std::string& chunk_handle) const {
   return base_path_ + "/" + chunk_handle;

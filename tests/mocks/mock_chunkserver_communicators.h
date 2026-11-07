@@ -12,6 +12,10 @@ class MockChunkServerMasterCommunicator : public ChunkServerMasterCommunicator {
               (grpc::ClientContext*, const mini_fs::HeartbeatRequest&,
                mini_fs::HeartbeatReply*),
               (override));
+  MOCK_METHOD(grpc::Status, ReportCloneComplete,
+              (grpc::ClientContext*, const mini_fs::ReportCloneCompleteRequest&,
+               mini_fs::ReportCloneCompleteReply*),
+              (override));
 };
 
 class MockChunkServerPeerCommunicator : public ChunkServerPeerCommunicator {
