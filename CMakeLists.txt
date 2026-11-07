@@ -121,9 +121,11 @@ target_include_directories(chunkserver PRIVATE
 
 add_executable(master 
                 src/master/master.cpp 
-                src/master/master_main.cpp ${PROTO_SRCS} ${GRPC_SRCS}
+                src/master/master_main.cpp
                 src/master/namespace_manager.cpp
-                src/master/coroutine_timer_queue.cpp)
+                src/master/coroutine_timer_queue.cpp
+                src/master/chunk_manager.cpp
+                ${PROTO_SRCS} ${GRPC_SRCS})
 target_link_libraries(master PRIVATE gRPC::grpc++ protobuf::libprotobuf wal_lib utils_lib)
 target_include_directories(master PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" 
                         "${CMAKE_SOURCE_DIR}/src" 
@@ -157,6 +159,7 @@ add_executable(mini_fs_unit_tests
                 tests/unit/staging_buffer_test.cpp
                 tests/unit/wal_manager_test.cpp
                 tests/unit/coroutine_timer_queue_test.cpp
+                tests/unit/chunk_manager_test.cpp
                 src/master/master.cpp
                 src/chunkserver/chunkserver.cpp
                 src/master/namespace_manager.cpp
@@ -166,6 +169,7 @@ add_executable(mini_fs_unit_tests
                 src/chunkserver/staging_buffer.cpp
                 src/master/wal_manager.cpp
                 src/master/coroutine_timer_queue.cpp
+                src/master/chunk_manager.cpp
                 ${PROTO_SRCS} ${GRPC_SRCS}
 
     )

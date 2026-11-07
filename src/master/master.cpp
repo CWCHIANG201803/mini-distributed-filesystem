@@ -259,8 +259,9 @@ void Master::SweepOnce() {
 
     reply->set_success(true);
     reply->set_chunk_handle(existing_handle);
-    reply->set_primary_location(existing_replicas[0]);  // 依照我們當初配發的邏輯，第一台即為預設
-                                                        // Primary
+    reply->set_primary_location(
+        existing_replicas[0]);  // 依照我們當初配發的邏輯，第一台即為預設
+                                // Primary
 
     for (size_t i = 1; i < existing_replicas.size(); ++i) {
       reply->add_secondary_locations(existing_replicas[i]);
