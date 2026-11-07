@@ -13,6 +13,7 @@
 #include <thread>
 #include <unordered_map>
 
+#include "lease_info.h"
 #include "mini_fs.grpc.pb.h"
 #include "namespace_manager.h"
 #include "network/master_communicator.h"
@@ -22,12 +23,6 @@
 namespace mini_fs {
 
 enum class ServerState { ALIVE, STALE, DEAD };
-
-struct LeaseInfo {
-  std::string primary;
-  std::vector<std::string> secondaries;
-  std::chrono::steady_clock::time_point expiration_time;
-};
 
 struct ChunkServerInfo {
   ServerState state;
