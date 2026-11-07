@@ -38,8 +38,9 @@ TEST_F(ChunkManagerTest, AllocateAndGetReplicas) {
 // Test 2: 一般檔案刪除 (RefCount 1 -> 0)，應產生 Orphan Chunk
 // ===================================================================
 TEST_F(ChunkManagerTest, DecrementToZeroCreatesOrphan) {
-  std::vector<std::string> chosen_servers = {"serverA"};
+  std::vector<std::string> chosen_servers = {"serverA", "serverB", "serverC"};
   std::string handle = chunk_manager_.AllocateNewChunk(chosen_servers);
+  ASSERT_FALSE(handle.empty());  // 確保分配成功
 
   // Act: 檔案被徹底刪除，遞減 RefCount
   chunk_manager_.DecrementRefCount({handle});
@@ -57,8 +58,9 @@ TEST_F(ChunkManagerTest, DecrementToZeroCreatesOrphan) {
 // Test 3: Copy-on-Write 核心邏輯 - Snapshot 會保護 Chunk 不被刪除
 // ===================================================================
 TEST_F(ChunkManagerTest, CoWSnapshotIncrementsRefCount) {
-  std::vector<std::string> chosen_servers = {"serverA"};
+  std::vector<std::string> chosen_servers = {"serverA", "serverB", "serverC"};
   std::string handle = chunk_manager_.AllocateNewChunk(chosen_servers);
+  ASSERT_FALSE(handle.empty());  // 確保分配成功
 
   // Act 1: 進行 Snapshot，遞增 RefCount (此時 RefCount = 2)
   chunk_manager_.IncrementRefCount({handle});
@@ -87,8 +89,11 @@ TEST_F(ChunkManagerTest, CoWSnapshotIncrementsRefCount) {
 // ===================================================================
 TEST_F(ChunkManagerTest, PopOrphanChunksRespectsLimit) {
   std::vector<std::string> handles;
+  std::vector<std::string> chosen_servers = {"serverA", "serverB", "serverC"};
   for (int i = 0; i < 5; ++i) {
-    handles.push_back(chunk_manager_.AllocateNewChunk({"serverA"}));
+    std::string handle = chunk_manager_.AllocateNewChunk(chosen_servers);
+    ASSERT_FALSE(handle.empty());
+    handles.push_back(handle);
   }
 
   // 讓 5 個 Chunk 都歸零變成 Orphans
