@@ -215,4 +215,106 @@ TEST_F(NamespaceManagerTest, SweepTrash_BatchProcessesCorrectly) {
   std::string hidden3 = "~deleted_" + std::to_string(time3) + "_file3.txt";
   EXPECT_NE(nm_.FindNode("/test/" + hidden3), nullptr);
 }
+
+// ===================================================================
+// Test 11: Snapshot 單一檔案 (成功複製 Metadata 並提取 Chunks)
+// ===================================================================
+TEST_F(NamespaceManagerTest, SnapshotSingleFile_Success) {
+  // Arrange
+  MetadataNode* src = nm_.CreateNode("/docs/report.txt", NodeType::FILE);
+  src->chunk_handles = {"ch-1001", "ch-1002"};
+
+  // Act
+  std::vector<std::string> copied_chunks;
+  bool success = nm_.CreateSnapshot("/docs/report.txt",
+                                    "/docs/report_backup.txt", copied_chunks);
+
+  // Assert
+  EXPECT_TRUE(success);
+  EXPECT_EQ(copied_chunks.size(), 2);
+  EXPECT_EQ(copied_chunks[0], "ch-1001");
+  EXPECT_EQ(copied_chunks[1], "ch-1002");
+
+  MetadataNode* target = nm_.FindNode("/docs/report_backup.txt");
+  ASSERT_NE(target, nullptr);
+  EXPECT_EQ(target->type, NodeType::FILE);
+  EXPECT_EQ(target->chunk_handles.size(), 2);
+}
+
+// ===================================================================
+// Test 12: Snapshot 目錄 (深度遞迴複製 Deep Copy)
+// ===================================================================
+TEST_F(NamespaceManagerTest, SnapshotDirectory_Success) {
+  // Arrange: 建立 /project，內含檔案 /project/main.cpp 與子目錄 /project/src
+  MetadataNode* file1 = nm_.CreateNode("/project/main.cpp", NodeType::FILE);
+  file1->chunk_handles = {"ch-2001"};
+
+  MetadataNode* file2 =
+      nm_.CreateNode("/project/src/utils.cpp", NodeType::FILE);
+  file2->chunk_handles = {"ch-2002", "ch-2003"};
+
+  // Act: 複製整個 /project 到 /project_backup
+  std::vector<std::string> copied_chunks;
+  bool success =
+      nm_.CreateSnapshot("/project", "/project_backup", copied_chunks);
+
+  // Assert
+  EXPECT_TRUE(success);
+  // 應該要蒐集到所有子檔案的 Chunks (共 3 個)
+  EXPECT_EQ(copied_chunks.size(), 3);
+
+  // 驗證樹狀結構是否完美 Clone
+  MetadataNode* backup_dir = nm_.FindNode("/project_backup");
+  ASSERT_NE(backup_dir, nullptr);
+  EXPECT_EQ(backup_dir->type, NodeType::DIRECTORY);
+
+  MetadataNode* backup_file2 = nm_.FindNode("/project_backup/src/utils.cpp");
+  ASSERT_NE(backup_file2, nullptr);
+  EXPECT_EQ(backup_file2->type, NodeType::FILE);
+  EXPECT_EQ(backup_file2->chunk_handles.size(), 2);
+}
+
+// ===================================================================
+// Test 13: 失敗邊界 - 來源不存在或目標已存在
+// ===================================================================
+TEST_F(NamespaceManagerTest, Snapshot_FailsIfSourceNotFoundOrTargetExists) {
+  nm_.CreateNode("/a/file.txt", NodeType::FILE);
+
+  std::vector<std::string> copied_chunks;
+  // 1. Source 不存在
+  EXPECT_FALSE(
+      nm_.CreateSnapshot("/a/ghost.txt", "/b/ghost.txt", copied_chunks));
+
+  // 2. Target 已經存在
+  nm_.CreateNode("/b/file.txt", NodeType::FILE);
+  EXPECT_FALSE(nm_.CreateSnapshot("/a/file.txt", "/b/file.txt", copied_chunks));
+}
+
+// ===================================================================
+// Test 14: 失敗邊界 - 目標的父目錄不存在 (我們不應該在 Snapshot
+// 時自動建立父目錄)
+// ===================================================================
+TEST_F(NamespaceManagerTest, Snapshot_FailsIfTargetParentNotFound) {
+  nm_.CreateNode("/docs/file.txt", NodeType::FILE);
+
+  std::vector<std::string> copied_chunks;
+  // /backup 目錄根本不存在，不允許直接複製成 /backup/docs/file.txt
+  EXPECT_FALSE(nm_.CreateSnapshot("/docs/file.txt", "/backup/docs/file.txt",
+                                  copied_chunks));
+}
+
+// ===================================================================
+// Test 15: 失敗邊界 - 防止無限迴圈 (Cyclic Snapshot)
+// ===================================================================
+TEST_F(NamespaceManagerTest, Snapshot_FailsIfCyclicDependency) {
+  nm_.CreateNode("/workspace/data", NodeType::DIRECTORY);
+
+  std::vector<std::string> copied_chunks;
+  // 致命操作：嘗試把 /workspace 複製到 /workspace/backup
+  // 如果不防呆，遞迴 CloneNode 會把剛建立的 backup 又複製一份，導致 Stack
+  // Overflow
+  EXPECT_FALSE(
+      nm_.CreateSnapshot("/workspace", "/workspace/backup", copied_chunks));
+}
+
 }  // namespace mini_fs

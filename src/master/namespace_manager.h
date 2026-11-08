@@ -37,8 +37,13 @@ class NamespaceManager {
                                       uint64_t ttl_seconds);
 
   uint64_t GetNextTrashExpiryTime(uint64_t ttl_seconds);
+  bool CreateSnapshot(const std::string& src_path,
+                      const std::string& target_path,
+                      std::vector<std::string>& out_copied_chunks);
 
  private:
+  std::unique_ptr<MetadataNode> CloneNode(
+      MetadataNode* src_node, std::vector<std::string>& out_copied_chunks);
   MetadataNode* FindNodeInternal(const std::string& path);
   std::unique_ptr<MetadataNode> root_;
   std::shared_mutex tree_mtx_;
