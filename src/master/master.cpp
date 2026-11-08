@@ -41,12 +41,12 @@ Master::Master(std::unique_ptr<IWALManager> wal_manager,
         if (record.chunk_handle().empty()) continue;
         node->chunk_handles.push_back(record.chunk_handle());
 
-        // recover chunk server info. However, this is workaround. We should
-        // enhance in the future!
+        std::vector<std::string> replicas;
         for (int i = 0; i < record.replica_locations_size(); ++i) {
-          chunk_handler_replica_map_[record.chunk_handle()].push_back(
-              record.replica_locations(i));
+          replicas.push_back(record.replica_locations(i));
         }
+        chunk_manager_.RestoreChunk(record.chunk_handle(), replicas);
+
         count++;
       }
     }
@@ -85,12 +85,7 @@ void Master::SweeperLoop(std::stop_token stop_token) {
 
     // let's keep record to a new place
     if (!new_orphans.empty()) {
-      std::unique_lock<std::shared_mutex> lock(mtx_);
-      for (const std::string& chunk_handle : new_orphans) {
-        orphan_chunks_pool_.push_back(chunk_handle);
-      }
-      LOG_INFO("[Master] Reclaimed " << new_orphans.size()
-                                     << " orphan chunks.");
+      chunk_manager_.DecrementRefCount(new_orphans);
     }
 
     uint64_t next_expiry =
@@ -149,35 +144,31 @@ void Master::SweepOnce() {
 
   LOG_INFO("Received heartbeat from " << server_id);
 
-  {  // padding the result to the reply package
-    std::unique_lock<std::shared_mutex> lock(mtx_);
-    size_t count = 0;
-    while (!orphan_chunks_pool_.empty() &&
-           count < mini_fs::constants::master::MAX_PIGGYBACK_SIZE) {
-      std::string target_chunk = orphan_chunks_pool_.front();
-      orphan_chunks_pool_.pop_front();
-
-      response->add_orphan_chunks(target_chunk);
-      count++;
-    }
+  for (const auto& target_chunk : chunk_manager_.PopOrphanChunks(
+           mini_fs::constants::master::MAX_PIGGYBACK_SIZE)) {
+    response->add_orphan_chunks(target_chunk);
   }
 
   // lease extension
-  {
-    std::unique_lock<std::shared_mutex> lock(mtx_);
-    for (auto chunk : request->request_lease_extensions()) {
-      auto it = chunk_leases_.find(chunk);
-      if (it != chunk_leases_.end()) {
-        if (it->second.primary != request->chunkserver_id()) {
-          continue;
-        }
-        it->second.expiration_time =
-            time_provider_() +
-            std::chrono::seconds(lease_ttl_seconds_);  // expiration time
-        response->add_granted_lease_extensions(chunk);
-      }
+  for (auto chunk : request->request_lease_extensions()) {
+    std::optional<LeaseInfo> lease_info = chunk_manager_.GetLease(chunk);
+    if (!lease_info.has_value()) {
+      continue;
     }
+
+    // only master can request lease extension
+    if (lease_info.value().primary != request->chunkserver_id()) {
+      continue;
+    }
+
+    LeaseInfo updated_lease = lease_info.value();
+    lease_info.value().expiration_time =
+        time_provider_() + std::chrono::seconds(lease_ttl_seconds_);
+
+    chunk_manager_.UpdateLease(chunk, lease_info.value());
+    response->add_granted_lease_extensions(chunk);
   }
+
   response->set_success(true);
 
   return ::grpc::Status::OK;
@@ -236,17 +227,8 @@ void Master::SweepOnce() {
     // 🌟 冪等重試 (Idempotent Retry)：Client 之前可能遇到了
     // Timeout，直接回傳既有配發結果
     std::string existing_handle = node->chunk_handles[chunk_index];
-    std::vector<std::string> existing_replicas;
-
-    {
-      // 使用 shared_lock (讀取鎖) 來保護對 chunk_handler_replica_map_
-      // 的並發讀取
-      std::shared_lock<std::shared_mutex> lock(mtx_);
-      auto it = chunk_handler_replica_map_.find(existing_handle);
-      if (it != chunk_handler_replica_map_.end()) {
-        existing_replicas = it->second;
-      }
-    }
+    std::vector<std::string> existing_replicas =
+        chunk_manager_.GetReplicas(existing_handle).value();
 
     // 防呆：如果 Metadata 有紀錄 handle 卻沒有 Replica 列表，代表內部狀態異常
     if (existing_replicas.empty()) {
@@ -299,8 +281,7 @@ void Master::SweepOnce() {
                                           alive_servers.begin() + 3);
 
   // 4. 產生全域唯一的 Chunk Handle
-  uint64_t handle = nextChunkHandle_.fetch_add(1);
-  std::string handle_str = "ch-" + std::to_string(handle);
+  std::string handle_str = chunk_manager_.AllocateNewChunk(chosen_servers);
 
   // 5. 寫入 WAL (我們暫時沿用 ACTION_CREATE_FILE 作為附加上去的操作)
   {
@@ -323,12 +304,6 @@ void Master::SweepOnce() {
 
   // 6. 更新 Master 記憶體中的 Metadata
   node->chunk_handles.push_back(handle_str);
-  {
-    std::unique_lock<std::shared_mutex> lock(mtx_);
-    for (const auto& loc : chosen_servers) {
-      chunk_handler_replica_map_[handle_str].push_back(loc);
-    }
-  }
 
   // 7. 回傳結果，明確指定 Primary 與 Secondary
   reply->set_success(true);
@@ -403,12 +378,12 @@ void Master::SweepOnce() {
     chunk_handle = node->chunk_handles[request->chunk_index()];
     response->set_chunk_handle(chunk_handle);
 
-    if (chunk_leases_.count(chunk_handle) &&
-        time_provider_() <= chunk_leases_[chunk_handle].expiration_time) {
-      const auto& lease_info = chunk_leases_[chunk_handle];
+    const auto& lease_info = chunk_manager_.GetLease(chunk_handle);
+    if (lease_info.has_value() &&
+        time_provider_() <= lease_info.value().expiration_time) {
       response->set_chunk_handle(chunk_handle);
-      response->set_primary_location(lease_info.primary);
-      for (const auto& sec : lease_info.secondaries) {
+      response->set_primary_location(lease_info.value().primary);
+      for (const auto& sec : lease_info.value().secondaries) {
         response->add_secondary_locations(sec);
       }
       response->set_success(true);
@@ -416,10 +391,14 @@ void Master::SweepOnce() {
     }
 
     std::vector<std::string> alive_servers;
-    for (const std::string& location :
-         chunk_handler_replica_map_[chunk_handle]) {
-      if (chunk_server_info_[location].state == ServerState::ALIVE) {
-        alive_servers.push_back(location);
+    const auto& chunk_replicas = chunk_manager_.GetReplicas(chunk_handle);
+
+    if (chunk_replicas.has_value()) {
+      for (const std::string& location : chunk_replicas.value()) {
+        if (chunk_server_info_.count(location) &&
+            chunk_server_info_[location].state == ServerState::ALIVE) {
+          alive_servers.push_back(location);
+        }
       }
     }
 
@@ -460,15 +439,12 @@ void Master::SweepOnce() {
     // ==========================================
     // 階段 3：重新上鎖，寫入成功狀態
     // ==========================================
-    {
-      std::unique_lock<std::shared_mutex> lock(mtx_);
-      // 寫入 chunk_leases_ (注意：正式環境要再 double-check
-      // 這段時間內有沒有被別人更新過)
-      chunk_leases_[chunk_handle].primary = chosen_primary;
-      chunk_leases_[chunk_handle].secondaries = secondaries;
-      chunk_leases_[chunk_handle].expiration_time =
-          time_provider_() + std::chrono::seconds(lease_ttl_seconds_);
-    }
+    chunk_manager_.UpdateLease(
+        chunk_handle,
+        LeaseInfo{.primary = chosen_primary,
+                  .secondaries = secondaries,
+                  .expiration_time = time_provider_() +
+                                     std::chrono::seconds(lease_ttl_seconds_)});
 
     // 填寫 response 準備回傳給 Client
     response->set_chunk_handle(chunk_handle);
@@ -486,9 +462,12 @@ void Master::SweepOnce() {
 std::vector<std::string> Master::GetAliveServers(
     const std::string& chunk_handle) {
   std::vector<std::string> alive_servers;
-  for (const std::string& location : chunk_handler_replica_map_[chunk_handle]) {
-    if (chunk_server_info_[location].state == ServerState::ALIVE) {
-      alive_servers.push_back(location);
+  const auto& chunk_replicas = chunk_manager_.GetReplicas(chunk_handle);
+  if (chunk_replicas.has_value()) {
+    for (const std::string& location : chunk_replicas.value()) {
+      if (chunk_server_info_[location].state == ServerState::ALIVE) {
+        alive_servers.push_back(location);
+      }
     }
   }
 

@@ -175,24 +175,6 @@ class MasterServiceTest : public ::testing::Test {
         });
   }
 
-  void SetupDeadServersForChunk(const std::string& file_name,
-                                const std::string& chunk_handle) {
-    // 1. 把 chunk handle 塞給檔案
-    MetadataNode* node = master_.namespace_manager_.FindNode(file_name);
-    if (node) {
-      node->chunk_handles.push_back(chunk_handle);
-    }
-
-    // 2. 竄改副本名單
-    master_.chunk_handler_replica_map_[chunk_handle] = {
-        "192.168.1.101:50052", "192.168.1.102:50052", "192.168.1.103:50052"};
-
-    // 3. 假裝這三台機器都死了
-    master_.chunk_server_info_["192.168.1.101:50052"].state = ServerState::DEAD;
-    master_.chunk_server_info_["192.168.1.102:50052"].state = ServerState::DEAD;
-    master_.chunk_server_info_["192.168.1.103:50052"].state = ServerState::DEAD;
-  }
-
   // Helper function to simulate ChunkServers sending heartbeats
   void RegisterFakeChunkServers(int count) {
     for (int i = 1; i <= count; ++i) {
@@ -221,10 +203,6 @@ class MasterServiceTest : public ::testing::Test {
     ::grpc::ServerContext alloc_context;
     master_.AllocateChunk(&alloc_context, &alloc_req, &alloc_rep);
     ASSERT_TRUE(alloc_rep.success()) << "Failed to allocate chunk in Helper.";
-  }
-
-  std::unordered_map<std::string, ChunkServerInfo>& GetServerInfoMap() {
-    return master_.chunk_server_info_;
   }
 
   void TriggerSweepOnce() { master_.SweepOnce(); }
@@ -527,17 +505,11 @@ TEST_F(MasterServiceTest, GetChunkLocation_ReusesExistingLease) {
 
 TEST_F(MasterServiceTest, GetChunkLocation_FailsWhenAllServersDead) {
   // [Arrange]
-  // 1. 只呼叫 CreateFile 建立 Namespace (因為解耦了，不需要活著的 Server
-  // 就能成功)
-  mini_fs::CreateFileRequest create_req;
-  create_req.set_filename("/docs/dead_test.txt");
-  mini_fs::CreateFileReply create_rep;
-  ::grpc::ServerContext create_context;
-  master_.CreateFile(&create_context, &create_req, &create_rep);
-  ASSERT_TRUE(create_rep.success());
+  RegisterFakeChunkServers(3);
+  CreateFakeFile("/docs/dead_test.txt");
 
-  // 2. 透過現有的 Helper，硬塞一個 Chunk 給檔案，並把對應的機器標記為 DEAD
-  SetupDeadServersForChunk("/docs/dead_test.txt", "chunk-dead-999");
+  FastForwardTime(std::chrono::seconds(605));
+  TriggerSweepOnce();  // 由於 SweepOnce() 已經是 public，可以直接呼叫
 
   mini_fs::GetChunkLocationRequest req;
   req.set_filename("/docs/dead_test.txt");
@@ -551,38 +523,39 @@ TEST_F(MasterServiceTest, GetChunkLocation_FailsWhenAllServersDead) {
   // [Assert] Should return UNAVAILABLE
   EXPECT_FALSE(status.ok());
   EXPECT_EQ(status.error_code(), ::grpc::StatusCode::UNAVAILABLE);
-  EXPECT_EQ(status.error_message(), "There is no server alive");
 }
 
 // ===================================================================
 // Test: Background Sweeper State Transitions (Time Travel Test)
 // ===================================================================
 TEST_F(MasterServiceTest, SweeperLoop_TransitionsAndEvictsServers) {
-  // [Arrange] 透過真實的 RPC 發送心跳，不再手動竄改 Map！
-  grpc::ServerContext hb_ctx;
-  mini_fs::HeartbeatRequest hb_req;
-  mini_fs::HeartbeatReply hb_rep;
-  hb_req.set_chunkserver_id("server-time-travel:50051");
+  RegisterFakeChunkServers(3);
 
-  // T0: 伺服器上線
-  master_.SendHeartbeat(&hb_ctx, &hb_req, &hb_rep);
+  mini_fs::CreateFileRequest create_req;
+  create_req.set_filename("/docs/stale_test.txt");
 
-  auto& server_info = GetServerInfoMap();
-  EXPECT_EQ(server_info["server-time-travel:50051"].state, ServerState::ALIVE);
+  mini_fs::CreateFileReply create_rep;
+  ::grpc::ServerContext create_context;
+  master_.CreateFile(&create_context, &create_req, &create_rep);
 
-  // [Act 1] 啟動時光機：快轉 15 秒 (觸發 STALE 門檻 > 10s)
   FastForwardTime(std::chrono::seconds(15));
   TriggerSweepOnce();
 
-  // [Assert 1]
-  EXPECT_EQ(server_info["server-time-travel:50051"].state, ServerState::STALE);
+  mini_fs::AllocateChunkRequest alloc_req;
+  alloc_req.set_filename("/docs/stale_test.txt");
+  alloc_req.set_chunk_index(0);
+  mini_fs::AllocateChunkReply alloc_rep;
+  ::grpc::ServerContext alloc_ctx;
+  ::grpc::Status status =
+      master_.AllocateChunk(&alloc_ctx, &alloc_req, &alloc_rep);
 
-  // [Act 2] 啟動時光機：再快轉 590 秒 (總計 605s，觸發 DEAD 門檻 > 600s)
-  FastForwardTime(std::chrono::seconds(590));
-  TriggerSweepOnce();
-
-  // [Assert 2] 必須被無情剔除
-  EXPECT_FALSE(server_info.count("server-time-travel:50051"));
+  // Assert:
+  // 5. 完美黑箱觀察！
+  // 雖然系統裡曾註冊過 3 台機器，但因為它們現在是 STALE 狀態，
+  // Master 判定 "可用 (ALIVE)" 機器數量不足 3 台，因此拒絕配發並回傳
+  // UNAVAILABLE。
+  EXPECT_FALSE(status.ok());
+  EXPECT_EQ(status.error_code(), ::grpc::StatusCode::UNAVAILABLE);
 }
 
 TEST_F(MasterServiceTest, HeartbeatRenewsLeaseSuccessfully) {

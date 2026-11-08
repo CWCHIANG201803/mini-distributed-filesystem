@@ -13,6 +13,7 @@
 #include <thread>
 #include <unordered_map>
 
+#include "chunk_manager.h"
 #include "lease_info.h"
 #include "mini_fs.grpc.pb.h"
 #include "namespace_manager.h"
@@ -78,7 +79,6 @@ using TimeProvider = std::function<std::chrono::steady_clock::time_point()>;
 // class and its testing fixture class are identical.
 // class MasterServiceTest;
 class Master : public mini_fs::MasterService::Service {
-  friend class MasterServiceTest;  // why do we need this?
  public:
   Master(std::unique_ptr<IWALManager> wal_manager,
          std::unique_ptr<MasterChunkServerCommunicator> cs_comm,
@@ -123,9 +123,6 @@ class Master : public mini_fs::MasterService::Service {
   // chunk server communicator
   std::unique_ptr<MasterChunkServerCommunicator> cs_comm_;
 
-  // key: chunk_handler, val: list of replica locations
-  std::unordered_map<std::string, std::vector<std::string>>
-      chunk_handler_replica_map_;
   std::shared_mutex mtx_;
 
   std::condition_variable_any cv_sweeper_;
@@ -141,16 +138,14 @@ class Master : public mini_fs::MasterService::Service {
   std::shared_mutex tree_mtx_;
 
   NamespaceManager namespace_manager_;
-  std::atomic<uint64_t> nextChunkHandle_{1000};
+  ChunkManager chunk_manager_;
+
   // This flag is for testability
   // Under the context of testing, we should isolate any failure caused by
   // chunkserver.
   bool run_background_threads_;
-  std::unordered_map<std::string, LeaseInfo> chunk_leases_;
 
   std::unique_ptr<IWALManager> wal_manager_;
-  std::deque<std::string> orphan_chunks_pool_;
-
   uint64_t trash_ttl_seconds_;  // 👈 新增成員變數來記住這個設定
   uint64_t lease_ttl_seconds_;
   TimeProvider time_provider_;

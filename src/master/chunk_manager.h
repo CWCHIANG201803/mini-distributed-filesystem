@@ -25,6 +25,8 @@ class ChunkManager {
   std::vector<std::string> PopOrphanChunks(uint32_t limit);
   void UpdateLease(const std::string& chunk_handle, const LeaseInfo& info);
   std::optional<LeaseInfo> GetLease(const std::string& chunk_handle);
+  void RestoreChunk(const std::string& handle,
+                    const std::vector<std::string>& chosen_servers);
 
  private:
   std::shared_mutex mtx_;
