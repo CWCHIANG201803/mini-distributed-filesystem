@@ -1,5 +1,7 @@
 #include "chunk_manager.h"
 
+#include <charconv>  // std::from_chars
+
 namespace mini_fs {
 ChunkManager::ChunkManager() : next_chunk_handle_(1000) {}
 
@@ -98,5 +100,32 @@ std::optional<LeaseInfo> ChunkManager::GetLease(
     return std::nullopt;
   }
   return it->second;
+}
+
+void ChunkManager::RestoreChunk(
+    const std::string& handle, const std::vector<std::string>& chosen_servers) {
+  // the handle and chosen_servers already exists
+  std::shared_lock<std::shared_mutex> lock(mtx_);
+
+  chunk_replica_map_[handle] = chosen_servers;
+
+  chunk_ref_counts_[handle] = 1;
+  if (handle.starts_with("ch-")) {
+    uint64_t id = 0;
+    const char* start = handle.data() + 3;
+    const char* end = handle.data() + handle.size();
+
+    // std::from_chars 不會拋出例外，而是透過回傳的 errc 來表示狀態
+    auto [ptr, ec] = std::from_chars(start, end, id);
+
+    if (ec != std::errc()) {  // std::errc() 代表成功無錯誤
+      // 解析失敗時流程會自然跳過，實務上可以補一行 LOG_WARN 即可
+      return;
+    }
+    uint64_t current = next_chunk_handle_.load();
+    if (id >= current) {
+      next_chunk_handle_.store(id + 1);
+    }
+  }
 }
 }  // namespace mini_fs

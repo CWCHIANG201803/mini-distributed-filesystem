@@ -194,6 +194,7 @@ add_executable(mini_fs_integration_tests
                 tests/integration/local_file_system_integration_test.cpp
                 tests/integration/master_integration_test.cpp
                 src/master/master.cpp
+                src/master/chunk_manager.cpp
                 src/chunkserver/chunkserver.cpp
                 src/master/namespace_manager.cpp
                 src/fs/local_file_system.cpp
@@ -220,6 +221,7 @@ add_test(NAME mini_fs_integration_tests COMMAND mini_fs_integration_tests)
 add_executable(mini_fs_system_tests 
     tests/system/mini_fs_end_to_end_test.cpp
     src/master/master.cpp
+    src/master/chunk_manager.cpp
     src/master/namespace_manager.cpp
     src/chunkserver/chunkserver.cpp
     src/client/client.cpp
