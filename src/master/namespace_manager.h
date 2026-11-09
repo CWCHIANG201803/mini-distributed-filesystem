@@ -44,6 +44,7 @@ class NamespaceManager {
  private:
   std::unique_ptr<MetadataNode> CloneNode(
       MetadataNode* src_node, std::vector<std::string>& out_copied_chunks);
+
   MetadataNode* FindNodeInternal(const std::string& path);
   std::unique_ptr<MetadataNode> root_;
   std::shared_mutex tree_mtx_;

@@ -161,42 +161,52 @@ uint64_t NamespaceManager::GetNextTrashExpiryTime(uint64_t ttl_seconds) {
 bool NamespaceManager::CreateSnapshot(
     const std::string& src_path, const std::string& target_path,
     std::vector<std::string>& out_copied_chunks) {
-  std::string src_file_name = fs::path(src_path).filename().string();
-  std::string src_dir_path = fs::path(src_path).parent_path().string();
+  std::unique_lock<std::shared_mutex> lock(tree_mtx_);
 
-  MetadataNode* src_parent_node = FindNodeInternal(src_dir_path);
-  if (!src_parent_node || src_parent_node->type != NodeType::DIRECTORY) {
+  if (target_path.starts_with(src_path + "/")) {
     return false;
   }
 
-  auto it = src_parent_node->children.find(src_file_name);
-  if (it == src_parent_node->children.end()) {
+  MetadataNode* src_node = FindNodeInternal(src_path);
+  if (!src_node || FindNodeInternal(target_path)) {
     return false;
   }
 
-  std::string target_file_name = fs::path(target_path).filename().string();
-  std::string target_dir_path = fs::path(target_path).parent_path().string();
-  if ((target_dir_path == src_dir_path)) {
-    if (target_file_name == src_file_name) {
-      return false;
-    }
-    {
-      std::unique_lock<std::shared_mutex> lock(tree_mtx_);
+  fs::path t_path(target_path);
+  std::string target_dir_path = t_path.parent_path().string();
+  // can be file or directory
+  std::string target_item_name = t_path.filename().string();
 
-      auto target_handle = src_parent_node->children.extract(it);
-      target_handle.key() = target_file_name;
-      src_parent_node->children.insert(std::move(target_handle));
-      out_copied_chunks =
-          src_parent_node->children.at(target_file_name)->chunk_handles;
-    }
-    return true;
+  MetadataNode* target_parent_node = FindNodeInternal(target_dir_path);
+  if (!target_parent_node || target_parent_node->type != NodeType::DIRECTORY) {
+    return false;
   }
-  return false;
+
+  target_parent_node->children[target_item_name] =
+      CloneNode(src_node, out_copied_chunks);
+
+  return true;
 }
 
 std::unique_ptr<MetadataNode> NamespaceManager::CloneNode(
     MetadataNode* src_node, std::vector<std::string>& out_copied_chunks) {
-  return nullptr;
+  if (!src_node) {
+    return nullptr;
+  }
+
+  auto target_node = std::make_unique<MetadataNode>();
+  target_node->type = src_node->type;
+  target_node->chunk_handles = src_node->chunk_handles;
+  for (const std::string& handle : src_node->chunk_handles) {
+    out_copied_chunks.push_back(handle);
+  }
+
+  for (const auto& [child_name, child_ptr] : src_node->children) {
+    target_node->children[child_name] =
+        CloneNode(child_ptr.get(), out_copied_chunks);
+  }
+
+  return target_node;
 }
 
 }  // namespace mini_fs
