@@ -8,6 +8,7 @@ message WALRecord {
         ACTION_UNKNOWN = 0;
         ACTION_CREATE_FILE = 1;
         ACTION_DELETE_FILE = 2;
+        ACTION_CREATE_SNAPSHOT = 3; // 👈 新增：Snapshot 動作
     }
 
     uint64 sequence_number = 1;
@@ -17,4 +18,5 @@ message WALRecord {
     string file_name = 4;
     string chunk_handle = 5;
     repeated string replica_locations = 6;
+    string target_path = 7;
 }

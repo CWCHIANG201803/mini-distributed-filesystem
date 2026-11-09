@@ -111,9 +111,13 @@ class Master : public mini_fs::MasterService::Service {
       const ::mini_fs::GetChunkLocationRequest* request,
       ::mini_fs::GetChunkLocationReply* response) override;
 
-  ::grpc::Status DeleteFile(grpc::ServerContext* context,
+  ::grpc::Status DeleteFile(::grpc::ServerContext* context,
                             const ::mini_fs::DeleteFileRequest* request,
                             ::mini_fs::DeleteFileReply* response) override;
+
+  ::grpc::Status CreateSnapshot(::grpc::ServerContext* context,
+                                const ::mini_fs::SnapshotRequest* request,
+                                ::mini_fs::SnapshotResponse* response) override;
 
   void SweepOnce();
 
