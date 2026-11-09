@@ -288,6 +288,17 @@ TEST_F(NamespaceManagerTest, Snapshot_FailsIfSourceNotFoundOrTargetExists) {
   // 2. Target 已經存在
   nm_.CreateNode("/b/file.txt", NodeType::FILE);
   EXPECT_FALSE(nm_.CreateSnapshot("/a/file.txt", "/b/file.txt", copied_chunks));
+
+  // 3. Target dir 存在, 不過目標不存在
+  nm_.CreateNode("/c", NodeType::DIRECTORY);
+  EXPECT_TRUE(nm_.CreateSnapshot("/a/file.txt", "/c/file.txt", copied_chunks));
+  EXPECT_TRUE(nm_.CreateSnapshot("/a/file.txt", "/file.txt", copied_chunks));
+
+  // 4. Target dir 不存在
+  EXPECT_FALSE(
+      nm_.CreateSnapshot("/a/file.txt", "/a/d/file.txt", copied_chunks));
+
+  EXPECT_TRUE(nm_.CreateSnapshot("/a/file.txt", "/a/xyz.txt", copied_chunks));
 }
 
 // ===================================================================
