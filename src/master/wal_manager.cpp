@@ -93,11 +93,25 @@ WALManager::WALManager(const std::string& log_file_path)
 
 // 將一筆操作紀錄 Append 到硬碟，並確保 Flush 落盤
 bool WALManager::AppendLog(const WALRecord& record) {
-  // check the input is valid first!
-  if (record.sequence_number() < 0 ||
-      record.action() != WALRecord::ACTION_CREATE_FILE ||
-      record.file_name().empty()) {
-    LOG_ERROR("[WALManager] The input is not valid! ");
+  // 修正 1: 放行所有已知的合法 Action (排除 UNKNOWN)
+  if (record.action() == WALRecord::ACTION_UNKNOWN) {
+    LOG_ERROR("[WALManager] The input is not valid: Unknown Action!");
+    return false;
+  }
+
+  // 修正 2: 無論是哪種 Action (建立、刪除、快照)，我們都借用 file_name
+  // 作為主路徑
+  if (record.file_name().empty()) {
+    LOG_ERROR("[WALManager] The input is not valid: file_name is empty!");
+    return false;
+  }
+
+  // Snapshot 專屬防呆：目標路徑也不能是空的
+  if (record.action() == WALRecord::ACTION_CREATE_SNAPSHOT &&
+      record.target_path().empty()) {
+    LOG_ERROR(
+        "[WALManager] The input is not valid: target_path is empty for "
+        "Snapshot!");
     return false;
   }
 

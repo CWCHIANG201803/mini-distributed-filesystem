@@ -79,15 +79,6 @@ void Master::SweeperLoop(std::stop_token stop_token) {
   while (!stop_token.stop_requested()) {
     SweepOnce();
 
-    uint64_t now = mini_fs::utils::GetCurrentEpochSeconds();
-    std::vector<std::string> new_orphans =
-        namespace_manager_.SweepTrash(now, trash_ttl_seconds_);
-
-    // let's keep record to a new place
-    if (!new_orphans.empty()) {
-      chunk_manager_.DecrementRefCount(new_orphans);
-    }
-
     uint64_t next_expiry =
         namespace_manager_.GetNextTrashExpiryTime(trash_ttl_seconds_);
     std::chrono::seconds sleep_duration =
@@ -104,27 +95,40 @@ void Master::SweeperLoop(std::stop_token stop_token) {
 }
 
 void Master::SweepOnce() {
-  std::unique_lock<std::shared_mutex> lock(mtx_);
-  auto now = time_provider_();  // 提取到迴圈外，效能更好
+  {
+    std::unique_lock<std::shared_mutex> lock(mtx_);
+    auto now = time_provider_();  // 提取到迴圈外，效能更好
 
-  for (auto it = chunk_server_info_.begin(); it != chunk_server_info_.end();) {
-    auto& info = it->second;
-    auto duration = std::chrono::duration_cast<std::chrono::seconds>(
-                        now - info.last_heartbeat)
-                        .count();
+    for (auto it = chunk_server_info_.begin();
+         it != chunk_server_info_.end();) {
+      auto& info = it->second;
+      auto duration = std::chrono::duration_cast<std::chrono::seconds>(
+                          now - info.last_heartbeat)
+                          .count();
 
-    // 狀態機：ALIVE -> STALE
-    if (info.state == ServerState::ALIVE && duration >= 10) {
-      info.state = ServerState::STALE;
+      // 狀態機：ALIVE -> STALE
+      if (info.state == ServerState::ALIVE && duration >= 10) {
+        info.state = ServerState::STALE;
+      }
+
+      // 狀態機：STALE -> DEAD -> 移除
+      if ((info.state == ServerState::STALE && duration > 600) ||
+          info.state == ServerState::DEAD) {
+        it = chunk_server_info_.erase(it);
+      } else {
+        it++;
+      }
     }
+  }
+  uint64_t now_sec = std::chrono::duration_cast<std::chrono::seconds>(
+                         time_provider_().time_since_epoch())
+                         .count();
 
-    // 狀態機：STALE -> DEAD -> 移除
-    if ((info.state == ServerState::STALE && duration > 600) ||
-        info.state == ServerState::DEAD) {
-      it = chunk_server_info_.erase(it);
-    } else {
-      it++;
-    }
+  std::vector<std::string> new_orphans =
+      namespace_manager_.SweepTrash(now_sec, trash_ttl_seconds_);
+
+  if (!new_orphans.empty()) {
+    chunk_manager_.DecrementRefCount(new_orphans);
   }
 }
 
@@ -329,7 +333,9 @@ void Master::SweepOnce() {
   }
 
   // 取得當前的時間戳記
-  uint64_t current_timestamp = mini_fs::utils::GetCurrentEpochSeconds();
+  uint64_t current_timestamp = std::chrono::duration_cast<std::chrono::seconds>(
+                                   time_provider_().time_since_epoch())
+                                   .count();
 
   // 呼叫 NamespaceManager 進行就地改名與隱藏
   bool success = namespace_manager_.DeleteNode(file_name, current_timestamp);
@@ -505,6 +511,42 @@ bool Master::SendGrantLeaseRPC(const std::string& target_ip,
   }
 
   return true;
+}
+
+::grpc::Status Master::CreateSnapshot(::grpc::ServerContext* context,
+                                      const ::mini_fs::SnapshotRequest* request,
+                                      ::mini_fs::SnapshotResponse* response) {
+  std::string src = request->source_path();
+  std::string target = request->target_path();
+  std::vector<std::string> copied_chunks;
+
+  bool success = namespace_manager_.CreateSnapshot(src, target, copied_chunks);
+  if (!success) {
+    response->set_success(false);
+    return ::grpc::Status(
+        ::grpc::StatusCode::INVALID_ARGUMENT,
+        "Snapshot failed: Source not found, or Target invalid");
+  }
+
+  if (!copied_chunks.empty()) {
+    chunk_manager_.IncrementRefCount(copied_chunks);
+  }
+
+  // 3. write to WAL for persistence
+  mini_fs::WALRecord record;
+  record.set_action(mini_fs::WALRecord::ACTION_CREATE_SNAPSHOT);
+  record.set_file_name(src);
+  record.set_target_path(target);
+  record.set_timestamp(mini_fs::utils::GetCurrentEpochSeconds());
+
+  if (!wal_manager_->AppendLog(record)) {
+    return ::grpc::Status(grpc::StatusCode::INTERNAL, "The disk is full");
+  }
+
+  response->set_success(true);
+  LOG_INFO("[Master] Snapshot created successfully from " << src << " to "
+                                                          << target);
+  return ::grpc::Status::OK;
 }
 
 }  // namespace mini_fs
