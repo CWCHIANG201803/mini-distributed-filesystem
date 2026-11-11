@@ -200,4 +200,71 @@ TEST_F(MasterIntegrationTest, CreateSnapshot_ProtectsChunksFromDeletion) {
   EXPECT_FALSE(loc_rep.primary_location().empty());
 }
 
+TEST_F(MasterIntegrationTest,
+       CreateSnapshot_HeartbeatInterceptsSnapshotPendingLease) {
+  RegisterFakeChunkServers(3);
+  CreateFakeFile("/docs/original.txt");
+
+  std::string target_chunk;
+  std::string primary_server;
+
+  {
+    mini_fs::GetChunkLocationRequest loc_req;
+    loc_req.set_filename("/docs/original.txt");
+    loc_req.set_chunk_index(0);
+
+    mini_fs::GetChunkLocationReply loc_rep;
+    ::grpc::ServerContext loc_ctx;
+    ::grpc::Status loc_status =
+        master_->GetChunkLocation(&loc_ctx, &loc_req, &loc_rep);
+    ASSERT_TRUE(loc_status.ok());
+
+    target_chunk = loc_rep.chunk_handle();
+    primary_server = loc_rep.primary_location();
+  }
+
+  {
+    mini_fs::SnapshotRequest snap_req;
+    snap_req.set_source_path("/docs/original.txt");
+    snap_req.set_target_path("/docs/original_copy.txt");
+
+    mini_fs::SnapshotResponse snap_rep;
+    ::grpc::ServerContext snap_ctx;
+    ::grpc::Status snap_status =
+        master_->CreateSnapshot(&snap_ctx, &snap_req, &snap_rep);
+
+    ASSERT_TRUE(snap_status.ok());
+  }
+
+  FastForwardTime(std::chrono::seconds(30));
+  // put ch-1000 to request_lease_extensions
+  {
+    ::grpc::ServerContext hb_ctx;
+    mini_fs::HeartbeatRequest hb_req;
+    mini_fs::HeartbeatReply hb_rep;
+
+    hb_req.set_chunkserver_id(primary_server);
+    hb_req.add_request_lease_extensions(target_chunk);
+
+    // chunk server sent heart beat to the master; master grant the lease
+    // extension
+    ::grpc::Status hb_status =
+        master_->SendHeartbeat(&hb_ctx, &hb_req, &hb_rep);
+    ASSERT_TRUE(hb_status.ok());
+
+    ASSERT_EQ(hb_rep.granted_lease_extensions_size(), 0);
+  }
+
+  FastForwardTime(std::chrono::seconds(31));
+
+  // 4. Assert: 驗證 Lease 確實自然過期
+  {
+    // 直接透過 Master 的公開 API 取得 Lease 狀態
+    auto lease_info = master_->GetLeaseState(target_chunk);
+
+    ASSERT_TRUE(lease_info.has_value());
+    ASSERT_LT(lease_info.value().expiration_time, fake_now_);
+  }
+}
+
 }  // namespace mini_fs

@@ -160,6 +160,12 @@ void Master::SweepOnce() {
       continue;
     }
 
+    if (chunk_manager_.IsSnapshotPending(chunk)) {
+      LOG_INFO(
+          "Intercepted lease extension for SnapshotPending chunk: " << chunk);
+      continue;
+    }
+
     // only master can request lease extension
     if (lease_info.value().primary != request->chunkserver_id()) {
       continue;
@@ -518,6 +524,7 @@ bool Master::SendGrantLeaseRPC(const std::string& target_ip,
                                       ::mini_fs::SnapshotResponse* response) {
   std::string src = request->source_path();
   std::string target = request->target_path();
+  // collected chunk handles
   std::vector<std::string> copied_chunks;
 
   bool success = namespace_manager_.CreateSnapshot(src, target, copied_chunks);
@@ -530,6 +537,7 @@ bool Master::SendGrantLeaseRPC(const std::string& target_ip,
 
   if (!copied_chunks.empty()) {
     chunk_manager_.IncrementRefCount(copied_chunks);
+    chunk_manager_.MarkSnapshotPending(copied_chunks);
   }
 
   // 3. write to WAL for persistence
@@ -547,6 +555,11 @@ bool Master::SendGrantLeaseRPC(const std::string& target_ip,
   LOG_INFO("[Master] Snapshot created successfully from " << src << " to "
                                                           << target);
   return ::grpc::Status::OK;
+}
+
+std::optional<LeaseInfo> Master::GetLeaseState(
+    const std::string& chunk_handle) {
+  return chunk_manager_.GetLease(chunk_handle);
 }
 
 }  // namespace mini_fs

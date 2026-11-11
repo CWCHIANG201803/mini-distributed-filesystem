@@ -121,6 +121,8 @@ class Master : public mini_fs::MasterService::Service {
 
   void SweepOnce();
 
+  std::optional<LeaseInfo> GetLeaseState(const std::string& chunk_handle);
+
  private:
   std::unordered_map<std::string, ChunkServerInfo> chunk_server_info_;
 
