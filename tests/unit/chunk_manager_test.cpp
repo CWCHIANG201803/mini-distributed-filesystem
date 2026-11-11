@@ -133,4 +133,17 @@ TEST_F(ChunkManagerTest, LeaseReadWrite) {
   EXPECT_EQ(fetched_lease.value().secondaries.size(), 2);
 }
 
+TEST_F(ChunkManagerTest, SnapshotPendingState) {
+  std::string handle =
+      chunk_manager_.AllocateNewChunk({"server1", "server2", "server3"});
+
+  chunk_manager_.MarkSnapshotPending({"ch-1000", "ch-1001"});
+
+  ASSERT_TRUE(chunk_manager_.IsSnapshotPending("ch-1000"));
+  ASSERT_FALSE(chunk_manager_.IsSnapshotPending("ch-1002"));
+
+  chunk_manager_.ClearSnapshotPending("ch-1000");
+  ASSERT_FALSE(chunk_manager_.IsSnapshotPending("ch-1000"));
+}
+
 }  // namespace mini_fs::test

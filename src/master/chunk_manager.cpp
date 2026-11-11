@@ -128,4 +128,22 @@ void ChunkManager::RestoreChunk(
     }
   }
 }
+
+void ChunkManager::MarkSnapshotPending(
+    const std::vector<std::string>& handles) {
+  std::unique_lock<std::shared_mutex> lock(mtx_);
+  for (const auto& handle : handles) {
+    snapshot_pending_chunks_.insert(handle);
+  }
+}
+
+bool ChunkManager::IsSnapshotPending(const std::string& chunk_handle) {
+  std::shared_lock<std::shared_mutex> lock(mtx_);
+  return snapshot_pending_chunks_.count(chunk_handle) > 0;
+}
+
+void ChunkManager::ClearSnapshotPending(const std::string& chunk_handle) {
+  std::unique_lock<std::shared_mutex> lock(mtx_);
+  snapshot_pending_chunks_.erase(chunk_handle);
+}
 }  // namespace mini_fs
