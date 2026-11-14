@@ -301,21 +301,16 @@ void ChunkServer::Stop() { heartbeat_thread_.request_stop(); }
     // 1. 執行耗時的硬碟 I/O
     bool success = this->fs_->CloneChunk(src_handle, dest_handle);
 
-    if (!success) {
-      LOG_ERROR("[ChunkServer IO] Failed to clone " << src_handle << " to "
-                                                    << dest_handle);
-      return;
-    }
-
-    LOG_INFO("[ChunkServer IO] Successfully cloned " << src_handle << " to "
-                                                     << dest_handle);
+    LOG_ERROR("[ChunkServer IO] " << (success ? "Failed" : "Successfully")
+                                  << " to clone " << src_handle << " to "
+                                  << dest_handle);
 
     // 2. 執行回報邏輯
     ::grpc::ClientContext ctx;
     mini_fs::ReportCloneCompleteRequest rep_req;
     rep_req.set_chunkserver_id(this->serverAddress_);
     rep_req.set_new_chunk_handle(dest_handle);
-    rep_req.set_success(true);
+    rep_req.set_success(success);
 
     mini_fs::ReportCloneCompleteReply rep_reply;
     ::grpc::Status status =

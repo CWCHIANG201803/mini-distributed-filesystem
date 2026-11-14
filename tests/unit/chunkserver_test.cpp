@@ -587,4 +587,113 @@ TEST_F(ChunkServerCloneTest, ConcurrencyStressTest_NoTaskLost) {
                         << " / " << total_expected_tasks;
 }
 
+TEST_F(ChunkServerCloneTest, RejectsCloneWhenLeaseNotExpired) {
+  // [Arrange]
+  std::string original_chunk_handle = "chunk-A";
+  std::string data_id = "test-uuid-expire";
+
+  // 1. 把資料放進 Staging Buffer (資料流成功)
+  mini_fs::PushDataRequest push_req;
+  push_req.set_chunk_handle(original_chunk_handle);
+  push_req.set_data_id(data_id);
+  push_req.set_data("Late data");
+  mini_fs::PushDataReply push_rep;
+
+  bool has_read = false;
+  auto mock_reader = [&](mini_fs::PushDataRequest* out_req) {
+    if (!has_read) {
+      *out_req = push_req;
+      has_read = true;
+      return true;
+    }
+    return false;
+  };
+  chunk_server_->PushDataInternal(mock_reader, &push_rep);
+  ASSERT_TRUE(push_rep.success());
+
+  // 2. 🌟 關鍵：Master 發放了一個「只有 1 秒鐘」的超短租約
+  mini_fs::GrantLeaseRequest lease_req;
+  lease_req.set_chunk_handle(original_chunk_handle);
+  lease_req.set_lease_duration_seconds(60);  // TTL = 1s
+
+  mini_fs::GrantLeaseReply lease_rep;
+  grpc::ServerContext lease_context;
+
+  chunk_server_->GrantLease(&lease_context, &lease_req, &lease_rep);
+  ASSERT_TRUE(lease_rep.success());
+
+  std::string new_chunk_handle = original_chunk_handle + "-cow";
+
+  EXPECT_CALL(*mock_fs_, CloneChunk(::testing::_, ::testing::_)).Times(0);
+  EXPECT_CALL(*mock_master_comm_,
+              ReportCloneComplete(::testing::_, ::testing::_, ::testing::_))
+      .Times(0);
+
+  grpc::ServerContext clone_context;
+
+  mini_fs::CloneChunkRequest clone_req;
+  clone_req.set_original_chunk_handle(original_chunk_handle);
+  clone_req.set_new_chunk_handle(new_chunk_handle);
+
+  mini_fs::CloneChunkReply clone_rep;
+  ::grpc::Status status =
+      chunk_server_->CloneChunk(&clone_context, &clone_req, &clone_rep);
+
+  ASSERT_THAT(status.error_code(), ::grpc::StatusCode::FAILED_PRECONDITION);
+}
+
+TEST_F(ChunkServerCloneTest, ReportsFailureToMasterWhenDiskCloneFails) {
+  grpc::ServerContext context;
+
+  mini_fs::CloneChunkRequest req;
+  req.set_original_chunk_handle("chunk-A");
+  req.set_new_chunk_handle("chunk-A-cow");
+
+  mini_fs::CloneChunkReply rep;
+
+  std::promise<void> task_executed_promise;
+  std::future<void> task_executed_future = task_executed_promise.get_future();
+
+  // 模擬 Clone 失敗，並加入延遲以驗證非阻塞
+  EXPECT_CALL(*mock_fs_, CloneChunk("chunk-A", "chunk-A-cow"))
+      .WillOnce([](const std::string&, const std::string&) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        return false;
+      });
+
+  EXPECT_CALL(*mock_master_comm_,
+              ReportCloneComplete(testing::_, testing::_, testing::_))
+      .WillOnce([&task_executed_promise](
+                    ::grpc::ClientContext*,
+                    const ::mini_fs::ReportCloneCompleteRequest& report_req,
+                    ::mini_fs::ReportCloneCompleteReply*) {
+        // 驗證是否如實回報失敗 (success = false)
+        EXPECT_EQ(report_req.new_chunk_handle(), "chunk-A-cow");
+        EXPECT_FALSE(report_req.success());
+
+        task_executed_promise.set_value();
+        return ::grpc::Status::OK;
+      });
+
+  auto start_time = std::chrono::steady_clock::now();
+
+  ::grpc::Status status = chunk_server_->CloneChunk(&context, &req, &rep);
+
+  auto end_time = std::chrono::steady_clock::now();
+  auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        end_time - start_time)
+                        .count();
+
+  // 驗證：即使背景會失敗，前端 RPC 依然要立即回傳 OK，且耗時極短
+  EXPECT_TRUE(status.ok());
+  EXPECT_TRUE(rep.success());
+  EXPECT_LT(elapsed_ms, 10) << "The RPC handler blocked the thread!";
+
+  std::future_status wait_status =
+      task_executed_future.wait_for(std::chrono::seconds(1));
+
+  EXPECT_EQ(wait_status, std::future_status::ready)
+      << "Async worker failed to process the job in time.";
+}
+
 }  // namespace mini_fs
