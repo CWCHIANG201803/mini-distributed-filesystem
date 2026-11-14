@@ -193,4 +193,70 @@ TEST_F(LocalFileSystemTest, DeletePhysicalChunkSuccessfully) {
   EXPECT_FALSE(std::filesystem::exists(chunk_path));
 }
 
+// ==================================================================
+// 🎯 針對 CloneChunk (Copy-on-Write) 的整合測試
+// ==================================================================
+
+// 測試 1：驗證 CloneChunk 的資料完整性 (Data Integrity)
+TEST_F(LocalFileSystemTest, CloneChunkDataIntegrity) {
+  const std::string kOriginalHandle = "chunk-cow-1001";
+  const std::string kCloneHandle = "chunk-cow-1001-clone";
+  const std::string kTestData = "Hello, Mini DFS CoW Snapshot!";
+
+  // 1. 寫入原始資料
+  ASSERT_TRUE(fs_->WriteFile(kOriginalHandle, 0, kTestData));
+
+  // 2. 執行 CloneChunk
+  EXPECT_TRUE(fs_->CloneChunk(kOriginalHandle, kCloneHandle));
+
+  // 3. 驗證資料完整性
+  std::string read_back_data;
+  ASSERT_TRUE(
+      fs_->ReadChunkData(kCloneHandle, 0, kTestData.length(), read_back_data));
+  EXPECT_EQ(read_back_data, kTestData);
+}
+
+// 測試 2：驗證 Copy-on-Write 語意 (修改 Clone 出來的 Chunk 不應影響原始 Chunk)
+TEST_F(LocalFileSystemTest, ClonedChunkIsIndependent) {
+  const std::string kOriginalHandle = "chunk-cow-1002";
+  const std::string kCloneHandle = "chunk-cow-1002-clone";
+  const std::string kInitialData = "Data Block A";
+  const std::string kOverwriteData = "Data Block B";
+
+  // 1. 建立並 Clone
+  ASSERT_TRUE(fs_->WriteFile(kOriginalHandle, 0, kInitialData));
+  ASSERT_TRUE(fs_->CloneChunk(kOriginalHandle, kCloneHandle));
+
+  // 2. [Act] 覆寫 Clone 出來的檔案
+  // 覆寫長度與原資料相同，模擬 Block 修改
+  ASSERT_TRUE(fs_->WriteFile(kCloneHandle, 0, kOverwriteData));
+
+  // 3. [Assert] 驗證 Original 不受影響
+  std::string original_read;
+  ASSERT_TRUE(fs_->ReadChunkData(kOriginalHandle, 0, kInitialData.length(),
+                                 original_read));
+  EXPECT_EQ(original_read, kInitialData)
+      << "Copy-on-Write isolation failed: Original chunk was modified!";
+
+  // 4. [Assert] 驗證 Clone 確實被修改
+  std::string clone_read;
+  ASSERT_TRUE(
+      fs_->ReadChunkData(kCloneHandle, 0, kOverwriteData.length(), clone_read));
+  EXPECT_EQ(clone_read, kOverwriteData);
+}
+
+// 測試 3：錯誤處理 (嘗試 Clone 不存在的 Chunk)
+TEST_F(LocalFileSystemTest, CloneNonExistentChunkFails) {
+  const std::string kMissingHandle = "chunk-not-found";
+  const std::string kCloneHandle = "chunk-missing-clone";
+
+  // 預期回傳 false 且不應發生 Exception
+  EXPECT_FALSE(fs_->CloneChunk(kMissingHandle, kCloneHandle));
+
+  // 確認目標檔案確實沒有被意外建立
+  std::filesystem::path dest_path =
+      std::filesystem::path(sandbox_dir_) / kCloneHandle;
+  EXPECT_FALSE(std::filesystem::exists(dest_path));
+}
+
 }  // namespace mini_fs

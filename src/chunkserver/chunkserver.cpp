@@ -279,13 +279,27 @@ void ChunkServer::Stop() { heartbeat_thread_.request_stop(); }
                           "Missing chunk handles");
   }
 
+  // --- 🛡️ 深度防禦：確保來源 Chunk 處於唯讀狀態 (沒有活躍的 Lease) ---
+  {
+    std::shared_lock<std::shared_mutex> lock(lease_mtx_);
+    auto it = active_primary_leases_.find(src_handle);
+    if (it != active_primary_leases_.end() && time_provider_() < it->second) {
+      LOG_ERROR("[ChunkServer] Rejecting CloneChunk for "
+                << src_handle
+                << " - Local lease is still active. Master and ChunkServer out "
+                   "of sync!");
+      return ::grpc::Status(::grpc::StatusCode::FAILED_PRECONDITION,
+                            "Chunk is still actively leased");
+    }
+  }
+
   // 🌟 Command Pattern: 透過 Lambda 捕獲狀態，將執行邏輯完全封裝
   auto task = [this, src_handle, dest_handle]() {
     LOG_INFO("[ChunkServer IO] Start cloning " << src_handle << " to "
                                                << dest_handle);
 
     // 1. 執行耗時的硬碟 I/O
-    bool success = this->fs_->CopyChunk(src_handle, dest_handle);
+    bool success = this->fs_->CloneChunk(src_handle, dest_handle);
 
     if (!success) {
       LOG_ERROR("[ChunkServer IO] Failed to clone " << src_handle << " to "

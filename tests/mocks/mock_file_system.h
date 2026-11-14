@@ -19,7 +19,7 @@ class MockFileSystem : public IFileSystem {
               (override));
   MOCK_METHOD(bool, DeleteChunk, (const std::string& chunk_handle), (override));
 
-  MOCK_METHOD(bool, CopyChunk,
+  MOCK_METHOD(bool, CloneChunk,
               (const std::string& src_handle, const std::string& dest_handle),
               (override));
 };

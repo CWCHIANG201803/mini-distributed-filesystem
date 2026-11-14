@@ -470,11 +470,13 @@ TEST_F(ChunkServerCloneTest,
   std::future<void> task_executed_future = task_executed_promise.get_future();
 
   // 1. 設定 MockFileSystem 預期行為：
-  // 模擬底層硬碟複製是一個需要耗時 20 毫秒的 Blocking I/O
-  EXPECT_CALL(*mock_fs_, CopyChunk("chunk-A", "chunk-A-cow"))
+  // 🌟 將 CopyChunk 替換為 CloneChunk
+  // 模擬底層快照雖然很快，但我們依然加上 20 毫秒的延遲，來驗證 Non-blocking
+  // 機制
+  EXPECT_CALL(*mock_fs_, CloneChunk("chunk-A", "chunk-A-cow"))
       .WillOnce([](const std::string&, const std::string&) {
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        return true;  // 模擬複製成功
+        return true;  // 模擬 Clone 成功
       });
 
   // 2. 設定 MockMasterCommunicator 預期行為：
@@ -512,8 +514,8 @@ TEST_F(ChunkServerCloneTest,
   EXPECT_TRUE(rep.success());
 
   // 驗證 2: 絕對的 Non-blocking 證明
-  // 由於底層 I/O 被 Mock sleep 了 50ms，如果主執行緒有任何卡頓，耗時一定大於
-  // 50ms 要求耗時必須小於 10ms，證明 Queue 成功解耦了執行緒
+  // 由於底層 I/O 被 Mock sleep 了 20ms，如果主執行緒有任何卡頓，耗時一定大於
+  // 20ms 要求耗時必須小於 10ms，證明 Queue 成功解耦了執行緒
   EXPECT_LT(elapsed_ms, 10) << "The RPC handler blocked the thread!";
 
   // 驗證 3: 等待非同步任務實際執行完畢 (防止測試提早結束導致 Worker 崩潰)

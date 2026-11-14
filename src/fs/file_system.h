@@ -12,7 +12,7 @@ class IFileSystem {
   virtual bool ReadChunkData(const std::string& chunk_handle, int offset,
                              int length, std::string& out_data) = 0;
   virtual bool DeleteChunk(const std::string& chunk_handle) = 0;
-  virtual bool CopyChunk(const std::string& src_handle,
-                         const std::string& dest_handle) = 0;
+  [[nodiscard]] virtual bool CloneChunk(const std::string& original_handle,
+                                        const std::string& new_handle) = 0;
 };
 }  // namespace mini_fs

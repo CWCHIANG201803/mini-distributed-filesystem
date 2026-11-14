@@ -13,8 +13,8 @@ class LocalFileSystem : public IFileSystem {
   bool ReadChunkData(const std::string& chunk_handle, int offset, int length,
                      std::string& out_data) override;
   bool DeleteChunk(const std::string& chunk_handle) override;
-  bool CopyChunk(const std::string& src_handle,
-                 const std::string& dest_handle) override;
+  [[nodiscard]] bool CloneChunk(const std::string& src_handle,
+                                const std::string& dest_handle) override;
   bool CopyFile(const std::filesystem::path& src,
                 const std::filesystem::path& des);
   bool CreateNewFile(const std::filesystem::path& src,
