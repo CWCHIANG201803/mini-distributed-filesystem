@@ -4,6 +4,15 @@
 
 #include "utils/logger.h"
 
+#if defined(__APPLE__)
+#include <sys/clonefile.h>
+#elif defined(__linux__)
+#include <fcntl.h>
+#include <linux/fs.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
+#endif
+
 namespace mini_fs {
 namespace fs = std::filesystem;
 
@@ -175,22 +184,60 @@ bool LocalFileSystem::DeleteChunk(const std::string& chunk_handle) {
   return true;
 }
 
-bool LocalFileSystem::CopyChunk(const std::string& src_handle,
-                                const std::string& dest_handle) {
-  fs::path src_path = GetFullPath(src_handle);
-  fs::path dest_path = GetFullPath(dest_handle);
+bool LocalFileSystem::CloneChunk(const std::string& original_handle,
+                                 const std::string& new_handle) {
+  fs::path src_path = GetFullPath(original_handle);
+  fs::path dest_path = GetFullPath(new_handle);
+  std::error_code ec;
 
-  // 直接重用你寫好的 CopyFile 邏輯
-  bool success = CopyFile(src_path, dest_path);
-
-  if (success) {
-    LOG_INFO("[LocalFS] Successfully copied chunk to " << dest_handle);
-  } else {
-    LOG_ERROR("[LocalFS] Failed to copy chunk from " << src_handle << " to "
-                                                     << dest_handle);
+  if (!fs::exists(src_path, ec)) {
+    LOG_ERROR("Original chunk does not exist: " << src_path);
+    return false;
   }
 
-  return false;
+  // 確保目標資料夾存在
+  fs::path parent_dir = dest_path.parent_path();
+  if (!fs::exists(parent_dir, ec)) {
+    fs::create_directories(parent_dir, ec);
+  }
+
+#if defined(__APPLE__)
+  // macOS APFS Clone
+  if (clonefile(src_path.c_str(), dest_path.c_str(), 0) == 0) {
+    LOG_INFO(
+        "[LocalFS] Successfully cloned via APFS clonefile: " << new_handle);
+    return true;
+  }
+  LOG_INFO("[LocalFS] APFS clonefile failed, falling back to copy_file.");
+
+#elif defined(__linux__)
+  auto try_ficlone = [&]() -> bool {
+    int src_fd = open(src_path.c_str(), O_RDONLY);
+    if (src_fd < 0) return false;
+
+    int dest_fd = open(dest_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (dest_fd < 0) {
+      close(src_fd);
+      return false;
+    }
+
+    int result = ioctl(dest_fd, FICLONE, src_fd);
+
+    close(dest_fd);
+    close(src_fd);
+
+    return result == 0;
+  };
+
+  if (try_ficlone()) {
+    LOG_INFO("[LocalFS] Successfully cloned via Linux FICLONE: " << new_handle);
+    return true;
+  }
+#endif
+
+  // Fallback 策略：如果作業系統不支援，或是 Ext4 這類不具備 CoW
+  // 的檔案系統，則使用標準複製
+  return CopyFile(src_path, dest_path);
 }
 
 std::string LocalFileSystem::GetFullPath(
