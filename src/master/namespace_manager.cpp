@@ -209,4 +209,22 @@ std::unique_ptr<MetadataNode> NamespaceManager::CloneNode(
   return target_node;
 }
 
+bool NamespaceManager::UpdateChunkHandle(const std::string& path,
+                                         int chunk_index,
+                                         const std::string& new_handle) {
+  std::unique_lock<std::shared_mutex> lock(tree_mtx_);
+  // no lock
+  MetadataNode* node = FindNodeInternal(path);
+  if (!node || node->type != NodeType::FILE) {
+    return false;
+  }
+
+  if (chunk_index < 0 || chunk_index >= node->chunk_handles.size()) {
+    return false;
+  }
+
+  node->chunk_handles[chunk_index] = new_handle;
+  return true;
+}
+
 }  // namespace mini_fs

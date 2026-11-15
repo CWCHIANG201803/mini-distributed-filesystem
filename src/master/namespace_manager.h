@@ -41,6 +41,9 @@ class NamespaceManager {
                       const std::string& target_path,
                       std::vector<std::string>& out_copied_chunks);
 
+  bool UpdateChunkHandle(const std::string& path, int chunk_index,
+                         const std::string& new_handle);
+
  private:
   std::unique_ptr<MetadataNode> CloneNode(
       MetadataNode* src_node, std::vector<std::string>& out_copied_chunks);
