@@ -104,6 +104,9 @@ target_link_libraries(wal_lib
         protobuf::libprotobuf
 )
 
+add_library(threadpool_lib src/utils/thread_pool.cpp)
+target_include_directories(threadpool_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+
 # generate executable
 add_executable(chunkserver 
                 src/chunkserver/chunkserver.cpp 
@@ -160,6 +163,7 @@ add_executable(mini_fs_unit_tests
                 tests/unit/wal_manager_test.cpp
                 tests/unit/coroutine_timer_queue_test.cpp
                 tests/unit/chunk_manager_test.cpp
+                tests/unit/cow_coordinator_test.cpp
                 src/master/master.cpp
                 src/chunkserver/chunkserver.cpp
                 src/master/namespace_manager.cpp
@@ -170,6 +174,7 @@ add_executable(mini_fs_unit_tests
                 src/master/wal_manager.cpp
                 src/master/coroutine_timer_queue.cpp
                 src/master/chunk_manager.cpp
+                src/master/cow_coordinator.cpp
                 ${PROTO_SRCS} ${GRPC_SRCS}
 
     )
@@ -182,6 +187,7 @@ target_link_libraries(mini_fs_unit_tests PRIVATE
     GTest::gmock
     utils_lib
     wal_lib
+    threadpool_lib
 )
 target_include_directories(mini_fs_unit_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}" ${CMAKE_CURRENT_SOURCE_DIR}/master ${CMAKE_CURRENT_SOURCE_DIR}/client ${CMAKE_CURRENT_SOURCE_DIR}/chunkserver ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 

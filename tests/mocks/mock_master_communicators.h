@@ -12,5 +12,11 @@ class MockMasterChunkServerCommunicator : public MasterChunkServerCommunicator {
               (grpc::ClientContext*, const std::string&,
                const mini_fs::GrantLeaseRequest&, mini_fs::GrantLeaseReply*),
               (override));
+
+  MOCK_METHOD(grpc::Status, CloneChunk,
+              (grpc::ClientContext * context, const std::string& target_ip,
+               const mini_fs::CloneChunkRequest& request,
+               mini_fs::CloneChunkReply* reply),
+              (override));
 };
 }  // namespace mini_fs

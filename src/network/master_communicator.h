@@ -23,6 +23,17 @@ class GrpcMasterChunkServerCommunicator : public MasterChunkServerCommunicator {
     // 真正的 gRPC 呼叫
     return stub->GrantLease(context, request, reply);
   }
+
+  grpc::Status CloneChunk(grpc::ClientContext* context,
+                          const std::string& target_ip,
+                          const mini_fs::CloneChunkRequest& request,
+                          mini_fs::CloneChunkReply* reply) override {
+    auto channel =
+        grpc::CreateChannel(target_ip, grpc::InsecureChannelCredentials());
+    auto stub = mini_fs::ChunkServerService::NewStub(channel);
+
+    return stub->CloneChunk(context, request, reply);
+  }
 };
 
 }  // namespace mini_fs

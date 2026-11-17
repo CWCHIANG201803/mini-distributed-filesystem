@@ -3,33 +3,11 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
-#include <functional>
 
+#include "mocks/mock_time_engine.h"
 #include "utils/task.h"
 
 namespace mini_fs::test {
-
-// 模擬時間引擎：用來取代真實的系統時鐘，讓測試具有絕對的確定性
-class MockTimeEngine {
- public:
-  MockTimeEngine() : current_time_(std::chrono::steady_clock::now()) {
-    provider_ = [this]() { return current_time_; };
-  }
-
-  void Advance(std::chrono::milliseconds delta) {
-    current_time_ += delta;
-    timer_queue_.WakeUpExpired(current_time_);
-  }
-
-  CoroutineTimerQueue* GetQueue() { return &timer_queue_; }
-  std::function<TimePoint()> GetProvider() { return provider_; }
-
- private:
-  TimePoint current_time_;
-  std::function<TimePoint()> provider_;
-  CoroutineTimerQueue timer_queue_;
-};
-
 // 測試用的協程：掛起 60 秒後，才會將 is_finished 設為 true
 Task SuspendTestCoroutine(MockTimeEngine& engine, bool& is_finished) {
   auto expire_time = engine.GetProvider()() + std::chrono::seconds(60);
