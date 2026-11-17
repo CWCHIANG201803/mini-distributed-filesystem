@@ -16,6 +16,11 @@ class MasterChunkServerCommunicator {
                                   const std::string& target_ip,
                                   const mini_fs::GrantLeaseRequest& request,
                                   mini_fs::GrantLeaseReply* reply) = 0;
+
+  virtual grpc::Status CloneChunk(grpc::ClientContext* context,
+                                  const std::string& target_ip,
+                                  const mini_fs::CloneChunkRequest& request,
+                                  mini_fs::CloneChunkReply* reply) = 0;
 };
 
 }  // namespace mini_fs
