@@ -105,7 +105,7 @@ std::optional<LeaseInfo> ChunkManager::GetLease(
 void ChunkManager::RestoreChunk(
     const std::string& handle, const std::vector<std::string>& chosen_servers) {
   // the handle and chosen_servers already exists
-  std::shared_lock<std::shared_mutex> lock(mtx_);
+  std::unique_lock<std::shared_mutex> lock(mtx_);
 
   chunk_replica_map_[handle] = chosen_servers;
 
