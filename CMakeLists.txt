@@ -128,6 +128,8 @@ add_executable(master
                 src/master/namespace_manager.cpp
                 src/master/coroutine_timer_queue.cpp
                 src/master/chunk_manager.cpp
+                src/utils/thread_pool.cpp
+                src/master/cow_coordinator.cpp
                 ${PROTO_SRCS} ${GRPC_SRCS})
 target_link_libraries(master PRIVATE gRPC::grpc++ protobuf::libprotobuf wal_lib utils_lib)
 target_include_directories(master PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" 
@@ -164,6 +166,7 @@ add_executable(mini_fs_unit_tests
                 tests/unit/coroutine_timer_queue_test.cpp
                 tests/unit/chunk_manager_test.cpp
                 tests/unit/cow_coordinator_test.cpp
+                tests/unit/thread_pool_test.cpp
                 src/master/master.cpp
                 src/chunkserver/chunkserver.cpp
                 src/master/namespace_manager.cpp
@@ -175,6 +178,7 @@ add_executable(mini_fs_unit_tests
                 src/master/coroutine_timer_queue.cpp
                 src/master/chunk_manager.cpp
                 src/master/cow_coordinator.cpp
+                src/utils/thread_pool.cpp
                 ${PROTO_SRCS} ${GRPC_SRCS}
 
     )
@@ -207,6 +211,9 @@ add_executable(mini_fs_integration_tests
                 src/client/command_line_interface.cpp
                 src/chunkserver/staging_buffer.cpp
                 src/master/wal_manager.cpp
+                src/utils/thread_pool.cpp
+                src/master/cow_coordinator.cpp
+                src/master/coroutine_timer_queue.cpp
                 ${PROTO_SRCS} ${GRPC_SRCS}
     )
 
@@ -232,6 +239,9 @@ add_executable(mini_fs_system_tests
     src/client/client.cpp
     src/fs/local_file_system.cpp
     src/chunkserver/staging_buffer.cpp
+    src/master/cow_coordinator.cpp
+    src/utils/thread_pool.cpp
+    src/master/coroutine_timer_queue.cpp
     ${PROTO_SRCS}
     ${GRPC_SRCS}
 )

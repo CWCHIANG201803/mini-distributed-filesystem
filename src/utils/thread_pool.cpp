@@ -32,20 +32,34 @@ ThreadPool::ThreadPool(size_t num_threads) {
   }
 }
 
-ThreadPool::~ThreadPool() {
-  for (auto& worker : workers_) {
-    worker.request_stop();
-  }
-  // 喚醒所有正在 wait 的 Worker，讓它們收到中斷訊號並退出
-  condition_.notify_all();
-}
+ThreadPool::~ThreadPool() { Shutdown(); }
 
 void ThreadPool::Enqueue(std::function<void()> task) {
   {
     std::lock_guard<std::mutex> lock(queue_mutex_);
+
+    if (is_shutdown_) return;
     tasks_.push(std::move(task));
   }
   condition_.notify_one();
 }
 
+void ThreadPool::Shutdown() {
+  {
+    std::lock_guard<std::mutex> lock(queue_mutex_);
+    is_shutdown_ = true;
+  }
+  for (auto& worker : workers_) {
+    worker.request_stop();
+  }
+  // 喚醒所有正在 wait 的 Worker，讓它們收到中斷訊號並退出
+  condition_.notify_all();
+
+  // 2. 確保所有 Worker 都已真正結束才返回
+  for (auto& worker : workers_) {
+    if (worker.joinable()) {
+      worker.join();
+    }
+  }
+}
 }  // namespace mini_fs

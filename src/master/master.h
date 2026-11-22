@@ -14,11 +14,14 @@
 #include <unordered_map>
 
 #include "chunk_manager.h"
+#include "coroutine_timer_queue.h"
+#include "cow_coordinator.h"
 #include "lease_info.h"
 #include "mini_fs.grpc.pb.h"
 #include "namespace_manager.h"
 #include "network/master_communicator.h"
 #include "utils/constants.h"
+#include "utils/thread_pool.h"
 #include "wal_manager.h"
 
 namespace mini_fs {
@@ -96,7 +99,7 @@ class Master : public mini_fs::MasterService::Service {
          uint64_t lease_ttl_seconds =
              mini_fs::constants::master::LEASE_TTL_SECONDS,
          TimeProvider time_provider = std::chrono::steady_clock::now);
-  ~Master() = default;
+  ~Master();
   ::grpc::Status SendHeartbeat(::grpc::ServerContext* context,
                                const ::mini_fs::HeartbeatRequest* request,
                                ::mini_fs::HeartbeatReply* response) override;
@@ -118,6 +121,11 @@ class Master : public mini_fs::MasterService::Service {
   ::grpc::Status CreateSnapshot(::grpc::ServerContext* context,
                                 const ::mini_fs::SnapshotRequest* request,
                                 ::mini_fs::SnapshotResponse* response) override;
+
+  ::grpc::Status ReportCloneComplete(
+      ::grpc::ServerContext* context,
+      const ::mini_fs::ReportCloneCompleteRequest* request,
+      ::mini_fs::ReportCloneCompleteReply* reply) override;
 
   void SweepOnce();
 
@@ -155,6 +163,10 @@ class Master : public mini_fs::MasterService::Service {
   uint64_t trash_ttl_seconds_;  // 👈 新增成員變數來記住這個設定
   uint64_t lease_ttl_seconds_;
   TimeProvider time_provider_;
+
+  CoroutineTimerQueue timer_queue_;
+  ThreadPool rpc_thread_pool_{4};
+  std::unique_ptr<CoWCoordinator> cow_coordinator_;
 };
 
 }  // namespace mini_fs

@@ -55,6 +55,10 @@ Master::Master(std::unique_ptr<IWALManager> wal_manager,
                                                 << " records from WAL.");
   }
 
+  cow_coordinator_ = std::make_unique<CoWCoordinator>(
+      &chunk_manager_, cs_comm_.get(), &timer_queue_, rpc_thread_pool_,
+      time_provider_);
+
   if (run_background_threads_) {
     sweeper_thread_ =
         std::jthread([this](std::stop_token st) { SweeperLoop(st); });
@@ -94,6 +98,16 @@ void Master::SweeperLoop(std::stop_token stop_token) {
   }
 }
 
+Master::~Master() {
+  sweeper_thread_.request_stop();
+  cv_sweeper_.notify_all();
+  if (sweeper_thread_.joinable()) {
+    sweeper_thread_.join();
+  }
+
+  rpc_thread_pool_.Shutdown();
+}
+
 void Master::SweepOnce() {
   {
     std::unique_lock<std::shared_mutex> lock(mtx_);
@@ -130,6 +144,8 @@ void Master::SweepOnce() {
   if (!new_orphans.empty()) {
     chunk_manager_.DecrementRefCount(new_orphans);
   }
+
+  timer_queue_.WakeUpExpired(time_provider_());
 }
 
 ::grpc::Status Master::SendHeartbeat(::grpc::ServerContext* context,
@@ -388,6 +404,37 @@ void Master::SweepOnce() {
                             "The chunk index is out of range");
     }
     chunk_handle = node->chunk_handles[request->chunk_index()];
+    if (chunk_manager_.IsSnapshotPending(chunk_handle)) {
+      LOG_INFO("[Master] Intercepted write intent for SnapshotPending chunk: "
+               << chunk_handle);
+
+      auto future = cow_coordinator_->WaitForClone(chunk_handle);
+      lock.unlock();
+      std::string new_handle = future.get();
+      lock.lock();
+
+      if (new_handle.empty()) {
+        return ::grpc::Status(::grpc::StatusCode::INTERNAL,
+                              "CoW Clone process failed");
+      }
+
+      node = namespace_manager_.FindNode(file_name);
+      if (!node || request->chunk_index() >= node->chunk_handles.size()) {
+        return ::grpc::Status(::grpc::StatusCode::NOT_FOUND,
+                              "File or chunk no longer exists");
+      }
+
+      // Double-Check：只有第一個醒來、且發現節點仍指向舊 handle
+      // 的執行緒負責更新狀態
+      if (node->chunk_handles[request->chunk_index()] == chunk_handle) {
+        namespace_manager_.UpdateChunkHandle(file_name, request->chunk_index(),
+                                             new_handle);
+        chunk_manager_.DecrementRefCount({chunk_handle});
+        chunk_manager_.ClearSnapshotPending(chunk_handle);
+      }
+      chunk_handle = node->chunk_handles[request->chunk_index()];
+    }
+
     response->set_chunk_handle(chunk_handle);
 
     const auto& lease_info = chunk_manager_.GetLease(chunk_handle);
@@ -554,6 +601,21 @@ bool Master::SendGrantLeaseRPC(const std::string& target_ip,
   response->set_success(true);
   LOG_INFO("[Master] Snapshot created successfully from " << src << " to "
                                                           << target);
+  return ::grpc::Status::OK;
+}
+
+::grpc::Status Master::ReportCloneComplete(
+    ::grpc::ServerContext* context,
+    const ::mini_fs::ReportCloneCompleteRequest* request,
+    ::mini_fs::ReportCloneCompleteReply* response) {
+  LOG_INFO("[Master] Received ReportCloneComplete from "
+           << request->chunkserver_id() << " for chunk "
+           << request->new_chunk_handle()
+           << ", success=" << request->success());
+
+  cow_coordinator_->OnReportCloneComplete(request->new_chunk_handle(),
+                                          request->success());
+  response->set_success(true);
   return ::grpc::Status::OK;
 }
 
