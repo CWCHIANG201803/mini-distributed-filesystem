@@ -67,22 +67,33 @@ TEST(ThreadPoolTest, ConcurrentEnqueue) {
 // 3. 優雅關機驗證：確保 ThreadPool 被銷毀時，不會因為背景還有任務而 Segfault
 TEST(ThreadPoolTest, GracefulShutdown) {
   std::atomic<int> counter{0};
+  std::promise<void> first_task_started;
+  auto started_future = first_task_started.get_future();
+  std::atomic<bool> notified{false};
 
   {
     ThreadPool pool(2);
-    // 故意塞入會稍微卡住的任務
     for (int i = 0; i < 10; ++i) {
-      pool.Enqueue([&counter]() {
+      pool.Enqueue([&]() {
+        // 確保至少有一條 Worker 已經領到任務並開跑
+        if (!notified.exchange(true)) {
+          // we need a way to identify which thread comes to change the state
+          // so, notified.exchange will return the state before change
+          // before || after
+          //  false ||  true --> first change
+          //  true  ||  true --> after the first change
+          first_task_started.set_value();
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
         counter.fetch_add(1, std::memory_order_relaxed);
       });
     }
-    // pool 離開作用域，觸發解構子。
-    // 解構子必須呼叫 request_stop() 並等待所有 jthread 安全退出
+
+    // 等第一個任務確實開跑後，才離開作用域觸發解構
+    ASSERT_EQ(started_future.wait_for(std::chrono::seconds(2)),
+              std::future_status::ready);
   }
 
-  // 走到這裡代表沒有 Deadlock 或 Segfault
-  // 且所有已開始執行的任務都有被安全走完
   EXPECT_GT(counter.load(), 0);
 }
 
