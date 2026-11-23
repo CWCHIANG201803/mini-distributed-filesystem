@@ -4,7 +4,9 @@
 
 #include <chrono>
 #include <filesystem>
+#include <future>
 #include <memory>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -19,9 +21,17 @@ namespace mini_fs {
 namespace fs = std::filesystem;
 class MasterIntegrationTest : public ::testing::Test {
  protected:
+  std::mutex time_mtx_;
   std::chrono::steady_clock::time_point fake_now_;  // 🌟 時光機核心
   std::unique_ptr<mini_fs::Master> master_;  // 供第二個測試使用的全域 Master
+  // 🌟 保留裸指標（所有權仍在 master_ 內），供測試設定 EXPECT_CALL
+  ::testing::NiceMock<MockMasterChunkServerCommunicator>* mock_comm_ = nullptr;
   std::string test_log_path_;
+
+  std::chrono::steady_clock::time_point GetFakeNow() {
+    std::lock_guard<std::mutex> lock(time_mtx_);
+    return fake_now_;
+  }
 
   void SetUp() override {
     test_log_path_ = "/tmp/gfs_test_wal.log";
@@ -34,7 +44,8 @@ class MasterIntegrationTest : public ::testing::Test {
 
     auto mock_comm = std::make_unique<
         ::testing::NiceMock<MockMasterChunkServerCommunicator>>();
-    ON_CALL(*mock_comm,
+    mock_comm_ = mock_comm.get();
+    ON_CALL(*mock_comm_,
             GrantLease(testing::_, testing::_, testing::_, testing::_))
         .WillByDefault([](grpc::ClientContext*, const std::string&,
                           const mini_fs::GrantLeaseRequest&,
@@ -48,7 +59,7 @@ class MasterIntegrationTest : public ::testing::Test {
         test_log_path_, std::move(mock_comm), false,
         mini_fs::constants::master::TRASH_TTL_SECONDS,
         mini_fs::constants::master::LEASE_TTL_SECONDS,
-        [this]() { return fake_now_; });
+        [this]() { return GetFakeNow(); });
   }
 
   void TearDown() override {
@@ -60,7 +71,10 @@ class MasterIntegrationTest : public ::testing::Test {
   // ==========================================
   // 輔助函式 (Helpers)
   // ==========================================
-  void FastForwardTime(std::chrono::seconds sec) { fake_now_ += sec; }
+  void FastForwardTime(std::chrono::seconds sec) {
+    std::lock_guard<std::mutex> lock(time_mtx_);
+    fake_now_ += sec;
+  }
 
   void TriggerSweepOnce() { master_->SweepOnce(); }
 
@@ -263,7 +277,129 @@ TEST_F(MasterIntegrationTest,
     auto lease_info = master_->GetLeaseState(target_chunk);
 
     ASSERT_TRUE(lease_info.has_value());
-    ASSERT_LT(lease_info.value().expiration_time, fake_now_);
+    ASSERT_LT(lease_info.value().expiration_time, GetFakeNow());
+  }
+}
+
+// ===================================================================
+// Test 4: CoW 攔截與非同步複製完整生命週期整合測試
+// ===================================================================
+TEST_F(MasterIntegrationTest,
+       GetChunkLocation_InterceptsAndCompletesCoWAfterLeaseExpires) {
+  // 1. Arrange: 註冊 3 台 ChunkServer、建立檔案並先核發一次舊 Lease
+  RegisterFakeChunkServers(3);
+  const std::string original_file_path = "/docs/original.txt";
+  const std::string snap_file_path = "/docs/snap1.txt";
+  int chunk_index = 0;
+
+  CreateFakeFile(original_file_path);
+
+  std::string old_handle;
+  {
+    mini_fs::GetChunkLocationRequest loc_req;
+    loc_req.set_filename(original_file_path);
+    loc_req.set_chunk_index(chunk_index);
+    mini_fs::GetChunkLocationReply loc_rep;
+    ::grpc::ServerContext loc_ctx;
+
+    ASSERT_TRUE(master_->GetChunkLocation(&loc_ctx, &loc_req, &loc_rep).ok());
+    old_handle = loc_rep.chunk_handle();
+    ASSERT_FALSE(old_handle.empty());
+  }
+
+  // 建立快照，將 old_handle 標記為 SnapshotPending 且 RefCount = 2
+  {
+    mini_fs::SnapshotRequest snap_req;
+    snap_req.set_source_path(original_file_path);
+    snap_req.set_target_path(snap_file_path);
+
+    mini_fs::SnapshotResponse snap_rep;
+    ::grpc::ServerContext snap_ctx;
+
+    ASSERT_TRUE(master_->CreateSnapshot(&snap_ctx, &snap_req, &snap_rep).ok());
+    ASSERT_TRUE(snap_rep.success());
+  }
+
+  // 2. 設定 Mock 攔截 Master 背景發出的 CloneChunk RPC
+  std::promise<std::string> clone_rpc_promise;
+  auto clone_rpc_future = clone_rpc_promise.get_future();
+
+  EXPECT_CALL(*mock_comm_,
+              CloneChunk(testing::_, testing::_, testing::_, testing::_))
+      .Times(1)
+      .WillOnce([&](grpc::ClientContext*, const std::string&,
+                    const mini_fs::CloneChunkRequest& req,
+                    mini_fs::CloneChunkReply* reply) {
+        EXPECT_EQ(req.original_chunk_handle(), old_handle);
+        reply->set_success(true);
+        clone_rpc_promise.set_value(req.new_chunk_handle());
+        return grpc::Status::OK;
+      });
+
+  // 3. Act 1: 在背景執行緒對原檔發起寫入意圖 (應掛起等待舊 Lease 過期)
+  mini_fs::GetChunkLocationReply cow_rep;
+  std::promise<::grpc::Status> client_done_promise;
+  auto client_done_future = client_done_promise.get_future();
+
+  std::jthread client_thread([&]() {
+    ::grpc::ServerContext ctx;
+    mini_fs::GetChunkLocationRequest req;
+    req.set_filename(original_file_path);
+    req.set_chunk_index(chunk_index);
+    ::grpc::Status st = master_->GetChunkLocation(&ctx, &req, &cow_rep);
+    client_done_promise.set_value(st);
+  });
+
+  // 驗證租約過期前，Client 請求確實處於掛起狀態
+  EXPECT_EQ(client_done_future.wait_for(std::chrono::milliseconds(50)),
+            std::future_status::timeout);
+
+  // 4. Act 2: 快轉時間讓 Lease 過期 -> 模擬心跳維持節點存活 -> 觸發 SweepOnce
+  // 喚醒協程
+  FastForwardTime(
+      std::chrono::seconds(mini_fs::constants::master::LEASE_TTL_SECONDS + 1));
+  RegisterFakeChunkServers(3);
+  TriggerSweepOnce();
+
+  // 等待 ThreadPool 成功發射 CloneChunk RPC，並取得新配發的 Chunk Handle
+  ASSERT_EQ(clone_rpc_future.wait_for(std::chrono::seconds(2)),
+            std::future_status::ready);
+  std::string new_handle = clone_rpc_future.get();
+  EXPECT_NE(new_handle, old_handle);
+
+  // 5. Act 3: 模擬 ChunkServer 完成硬碟複製，回呼 ReportCloneComplete
+  {
+    ::grpc::ServerContext rep_ctx;
+    mini_fs::ReportCloneCompleteRequest rep_req;
+    rep_req.set_chunkserver_id("192.168.0.101:50051");
+    rep_req.set_new_chunk_handle(new_handle);
+    rep_req.set_success(true);
+    mini_fs::ReportCloneCompleteReply rep_reply;
+
+    ASSERT_TRUE(
+        master_->ReportCloneComplete(&rep_ctx, &rep_req, &rep_reply).ok());
+  }
+
+  // 6. Assert 1: Client 甦醒並拿到新的 Chunk Handle 與 Primary
+  ASSERT_EQ(client_done_future.wait_for(std::chrono::seconds(2)),
+            std::future_status::ready);
+  EXPECT_TRUE(client_done_future.get().ok());
+  EXPECT_TRUE(cow_rep.success());
+  EXPECT_EQ(cow_rep.chunk_handle(), new_handle);
+  EXPECT_FALSE(cow_rep.primary_location().empty());
+
+  // 7. Assert 2: 驗證快照隔離，/docs/snap1.txt 依然安全指向 old_handle
+  {
+    ::grpc::ServerContext snap_loc_ctx;
+    mini_fs::GetChunkLocationRequest snap_loc_req;
+    snap_loc_req.set_filename("/docs/snap1.txt");
+    snap_loc_req.set_chunk_index(0);
+    mini_fs::GetChunkLocationReply snap_loc_rep;
+
+    ASSERT_TRUE(
+        master_->GetChunkLocation(&snap_loc_ctx, &snap_loc_req, &snap_loc_rep)
+            .ok());
+    EXPECT_EQ(snap_loc_rep.chunk_handle(), old_handle);
   }
 }
 

@@ -49,6 +49,13 @@ void ChunkManager::DecrementRefCount(const std::vector<std::string>& handles) {
 
     it->second--;
 
+    if (it->second <= 1) {
+      // when the snapshot is ongoing, the reference count must be >=2.
+      // If that is 1, which means no snapshot is ongoing or the file was
+      // undergoing snapshotting and soon it is deleted.
+      snapshot_pending_chunks_.erase(chunk_handle);
+    }
+
     if (it->second == 0) {
       orphan_chunks_pool_.push_back(chunk_handle);
       chunk_replica_map_.erase(chunk_handle);
