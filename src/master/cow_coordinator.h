@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>  // 🌟 新增
 
 #include "chunk_manager.h"
 #include "coroutine_timer_queue.h"
@@ -19,6 +20,9 @@ namespace mini_fs {
 struct CloneContext {
   std::shared_ptr<std::promise<std::string>> promise;
   std::shared_future<std::string> future;
+  std::unordered_set<std::string> expected_replicas;  // 🌟 預期要複製的節點名單
+  std::unordered_set<std::string>
+      completed_replicas;  // 🌟 已回報成功的節點（去重）
 };
 
 class CoWCoordinator {
@@ -32,7 +36,8 @@ class CoWCoordinator {
   std::shared_future<std::string> WaitForClone(const std::string& old_handle);
 
   // 給 ReportCloneComplete RPC 回呼使用
-  void OnReportCloneComplete(const std::string& new_handle, bool success);
+  void OnReportCloneComplete(const std::string& new_handle,
+                             const std::string& chunkserver_id, bool success);
 
  private:
   // 協程本體：負責等待 Lease 過期並啟動 Clone
@@ -42,6 +47,9 @@ class CoWCoordinator {
   // 非同步發送 RPC，避免阻塞 Timer 執行緒
   void SendCloneRpcAsync(std::string old_handle, std::string new_handle,
                          std::string target_ip);
+
+  // 🌟 統一處理配發前失敗的清理，避免 active_clones_ 洩漏
+  void FailBeforeDispatch(const std::string& old_handle);
 
   std::mutex mtx_;
   // 併發防禦 (Deduplication)：old_handle -> Context

@@ -614,6 +614,7 @@ bool Master::SendGrantLeaseRPC(const std::string& target_ip,
            << ", success=" << request->success());
 
   cow_coordinator_->OnReportCloneComplete(request->new_chunk_handle(),
+                                          request->chunkserver_id(),
                                           request->success());
   response->set_success(true);
   return ::grpc::Status::OK;
