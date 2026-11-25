@@ -19,24 +19,42 @@ CoWCoordinator::CoWCoordinator(ChunkManager* chunk_manager,
 
 std::shared_future<std::string> CoWCoordinator::WaitForClone(
     const std::string& old_handle) {
-  std::lock_guard<std::mutex> lock(mtx_);
+  std::shared_ptr<std::promise<std::string>> promise;
+  std::shared_future<std::string> future;
+  {
+    std::lock_guard<std::mutex> lock(mtx_);
 
-  // 1. 防禦併發：如果已經有其他 Client 觸發了這個 Chunk 的 CoW，直接回傳共用的
-  // Future
-  auto it = active_clones_.find(old_handle);
-  if (it != active_clones_.end()) {
-    return it->second.future;
+    // 1. 防禦併發：如果已經有其他 Client 觸發了這個 Chunk 的
+    // CoW，直接回傳共用的 Future
+    auto it = active_clones_.find(old_handle);
+    if (it != active_clones_.end()) {
+      return it->second.future;
+    }
+
+    // 2. 首次觸發，建立 Promise/Future 組合
+    promise = std::make_shared<std::promise<std::string>>();
+    future = promise->get_future();
+    active_clones_[old_handle] = CloneContext{promise, future, {}, {}};
   }
-
-  // 2. 首次觸發，建立 Promise/Future 組合
-  auto promise = std::make_shared<std::promise<std::string>>();
-  std::shared_future<std::string> future = promise->get_future();
-  active_clones_[old_handle] = {promise, future};
 
   // 3. 啟動非同步協程 (Fire and Forget)
   CoWProcessCoroutine(old_handle, promise);
-
   return future;
+}
+
+void CoWCoordinator::FailBeforeDispatch(const std::string& old_handle) {
+  std::shared_ptr<std::promise<std::string>> promise_to_resolve;
+  {
+    std::lock_guard<std::mutex> lock(mtx_);
+    auto it = active_clones_.find(old_handle);
+    if (it != active_clones_.end()) {
+      promise_to_resolve = it->second.promise;
+      active_clones_.erase(it);
+    }
+  }
+  if (promise_to_resolve) {
+    promise_to_resolve->set_value("");
+  }
 }
 
 Task CoWCoordinator::CoWProcessCoroutine(
@@ -55,31 +73,41 @@ Task CoWCoordinator::CoWProcessCoroutine(
   auto replicas_opt = chunk_manager_->GetReplicas(old_handle);
   if (!replicas_opt.has_value() || replicas_opt->empty()) {
     LOG_ERROR("[CoWCoordinator] No replicas found for " << old_handle);
-    promise->set_value("");  // 回傳空字串代表失敗
+    FailBeforeDispatch(old_handle);
     co_return;
   }
 
   // 在相同的伺服器上配發新 Chunk (Data Locality: 讓 ChunkServer
   // 可以直接做本地硬碟拷貝)
-  std::string new_handle =
-      chunk_manager_->AllocateNewChunk(replicas_opt.value());
-
+  const auto& replicas = replicas_opt.value();
+  std::string new_handle = chunk_manager_->AllocateNewChunk(replicas);
   if (new_handle.empty()) {
     LOG_ERROR("[CoWCoordinator] Failed to allocate new chunk for CoW.");
-    promise->set_value("");
+    FailBeforeDispatch(old_handle);
     co_return;
   }
 
+  std::unordered_set<std::string> target_replicas(replicas.begin(),
+                                                  replicas.end());
+
   {
     std::lock_guard<std::mutex> lock(mtx_);
+    auto it = active_clones_.find(old_handle);
+    if (it == active_clones_.end()) {
+      co_return;
+    }
+    it->second.expected_replicas = target_replicas;
     clone_task_map_[new_handle] = old_handle;
   }
 
-  LOG_INFO("[CoWCoordinator] Allocated new chunk " << new_handle
-                                                   << " for CoW. Sending RPC.");
+  LOG_INFO("[CoWCoordinator] Allocated new chunk "
+           << new_handle << " for CoW. Fan-out RPC to "
+           << target_replicas.size() << " replicas.");
 
-  // 發出 RPC (使用第一台作為 Target)
-  SendCloneRpcAsync(old_handle, new_handle, replicas_opt.value()[0]);
+  // 🌟 Fan-Out：向所有目標 Replica 併發派發本地 Clone RPC
+  for (const auto& target_ip : target_replicas) {
+    SendCloneRpcAsync(old_handle, new_handle, target_ip);
+  }
 }
 
 void CoWCoordinator::SendCloneRpcAsync(std::string old_handle,
@@ -104,36 +132,68 @@ void CoWCoordinator::SendCloneRpcAsync(std::string old_handle,
       LOG_ERROR("[CoWCoordinator] CloneChunk RPC failed for "
                 << new_handle << ". Error: " << status.error_message());
       // 觸發失敗回呼，讓 GetChunkLocation 那端解除阻塞並回傳錯誤
-      OnReportCloneComplete(new_handle, false);
+      OnReportCloneComplete(new_handle, target_ip, false);
     }
   });
 }
 
 void CoWCoordinator::OnReportCloneComplete(const std::string& new_handle,
+                                           const std::string& chunkserver_id,
                                            bool success) {
   std::shared_ptr<std::promise<std::string>> promise_to_resolve;
+  std::string result_handle;
   std::string old_handle;
 
   {
     std::lock_guard<std::mutex> lock(mtx_);
     auto it = clone_task_map_.find(new_handle);
-    if (it == clone_task_map_.end()) return;  // 可能已處理過或無效
+    if (it == clone_task_map_.end()) {
+      return;  // 可能已處理過或無效
+    }
 
     old_handle = it->second;
-    clone_task_map_.erase(it);
-
     auto active_it = active_clones_.find(old_handle);
     if (active_it != active_clones_.end()) {
-      promise_to_resolve = active_it->second.promise;
-      active_clones_.erase(active_it);  // 任務完成，移出活躍列表
+      clone_task_map_.erase(it);
+      return;
+    }
+    auto& ctx = active_it->second;
+
+    if (!success) {
+      LOG_ERROR("[CoWCoordinator] Replica " << chunkserver_id
+                                            << " failed to clone " << new_handle
+                                            << ". Aborting CoW.");
+      promise_to_resolve = ctx.promise;
+      result_handle = "";
+      clone_task_map_.erase(it);
+      active_clones_.erase(active_it);
+    } else {
+      // 防呆：忽略不在預期名單內的異常回報
+      if (ctx.expected_replicas.count(chunkserver_id) == 0) {
+        LOG_WARN("[CoWCoordinator] Ignored unexpected ReportCloneComplete from "
+                 << chunkserver_id << " for " << new_handle);
+        return;
+      }
+
+      ctx.completed_replicas.insert(chunkserver_id);
+      LOG_INFO("[CoWCoordinator] Replica "
+               << chunkserver_id << " completed clone for " << new_handle
+               << " (" << ctx.completed_replicas.size() << "/"
+               << ctx.expected_replicas.size() << ")");
+
+      // 🌟 Barrier 判斷：所有 Replica 皆回報成功才放行
+      if (ctx.completed_replicas.size() == ctx.expected_replicas.size()) {
+        promise_to_resolve = ctx.promise;
+        result_handle = new_handle;
+        clone_task_map_.erase(it);
+        active_clones_.erase(active_it);
+      }
     }
   }
 
   // 狀態 3: COMPLETED (喚醒所有卡在 GetChunkLocation 的 Client)
   if (promise_to_resolve) {
-    LOG_INFO("[CoWCoordinator] CoW completed for " << old_handle << " -> "
-                                                   << new_handle);
-    promise_to_resolve->set_value(success ? new_handle : "");
+    promise_to_resolve->set_value(result_handle);
   }
 }
 
