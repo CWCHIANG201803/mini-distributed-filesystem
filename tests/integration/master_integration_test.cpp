@@ -100,6 +100,7 @@ class MasterIntegrationTest : public ::testing::Test {
     mini_fs::AllocateChunkRequest alloc_req;
     alloc_req.set_filename(file_name);
     alloc_req.set_chunk_index(0);
+
     mini_fs::AllocateChunkReply alloc_rep;
     ::grpc::ServerContext alloc_context;
     master_->AllocateChunk(&alloc_context, &alloc_req, &alloc_rep);
@@ -141,7 +142,7 @@ TEST_F(MasterIntegrationTest, CrashAndRecoverSuccessfully) {
       test_log_path_, std::move(mock_comm_reboot), false,
       mini_fs::constants::master::TRASH_TTL_SECONDS,
       mini_fs::constants::master::LEASE_TTL_SECONDS,
-      [this]() { return fake_now_; });
+      [this]() { return GetFakeNow(); });
 
   // 3. 機器重新發送 Heartbeat (重啟後記憶體中的 ChunkServer 狀態是空的)
   RegisterFakeChunkServers(3);
@@ -238,12 +239,13 @@ TEST_F(MasterIntegrationTest,
   }
 
   {
+    ::grpc::ServerContext snap_ctx;
+
     mini_fs::SnapshotRequest snap_req;
     snap_req.set_source_path("/docs/original.txt");
     snap_req.set_target_path("/docs/original_copy.txt");
 
     mini_fs::SnapshotResponse snap_rep;
-    ::grpc::ServerContext snap_ctx;
     ::grpc::Status snap_status =
         master_->CreateSnapshot(&snap_ctx, &snap_req, &snap_rep);
 
@@ -254,11 +256,12 @@ TEST_F(MasterIntegrationTest,
   // put ch-1000 to request_lease_extensions
   {
     ::grpc::ServerContext hb_ctx;
-    mini_fs::HeartbeatRequest hb_req;
-    mini_fs::HeartbeatReply hb_rep;
 
+    mini_fs::HeartbeatRequest hb_req;
     hb_req.set_chunkserver_id(primary_server);
     hb_req.add_request_lease_extensions(target_chunk);
+
+    mini_fs::HeartbeatReply hb_rep;
 
     // chunk server sent heart beat to the master; master grant the lease
     // extension
@@ -288,19 +291,26 @@ TEST_F(MasterIntegrationTest,
        GetChunkLocation_InterceptsAndCompletesCoWAfterLeaseExpires) {
   // 1. Arrange: 註冊 3 台 ChunkServer、建立檔案並先核發一次舊 Lease
   RegisterFakeChunkServers(3);
+
+  const std::vector<std::string> expected_ips = {
+      "192.168.0.101:50051", "192.168.0.102:50051", "192.168.0.103:50051"};
+
   const std::string original_file_path = "/docs/original.txt";
   const std::string snap_file_path = "/docs/snap1.txt";
   int chunk_index = 0;
 
   CreateFakeFile(original_file_path);
 
+  // collect the old handle by sending request
   std::string old_handle;
   {
+    ::grpc::ServerContext loc_ctx;
+
     mini_fs::GetChunkLocationRequest loc_req;
     loc_req.set_filename(original_file_path);
     loc_req.set_chunk_index(chunk_index);
+
     mini_fs::GetChunkLocationReply loc_rep;
-    ::grpc::ServerContext loc_ctx;
 
     ASSERT_TRUE(master_->GetChunkLocation(&loc_ctx, &loc_req, &loc_rep).ok());
     old_handle = loc_rep.chunk_handle();
@@ -309,30 +319,45 @@ TEST_F(MasterIntegrationTest,
 
   // 建立快照，將 old_handle 標記為 SnapshotPending 且 RefCount = 2
   {
+    ::grpc::ServerContext snap_ctx;
+
     mini_fs::SnapshotRequest snap_req;
     snap_req.set_source_path(original_file_path);
     snap_req.set_target_path(snap_file_path);
 
     mini_fs::SnapshotResponse snap_rep;
-    ::grpc::ServerContext snap_ctx;
 
     ASSERT_TRUE(master_->CreateSnapshot(&snap_ctx, &snap_req, &snap_rep).ok());
     ASSERT_TRUE(snap_rep.success());
   }
 
   // 2. 設定 Mock 攔截 Master 背景發出的 CloneChunk RPC
-  std::promise<std::string> clone_rpc_promise;
+
+  std::mutex mock_mtx;
+  std::string allocated_new_handle;
+  std::unordered_set<std::string> called_targets;
+  std::promise<void> clone_rpc_promise;
   auto clone_rpc_future = clone_rpc_promise.get_future();
 
   EXPECT_CALL(*mock_comm_,
               CloneChunk(testing::_, testing::_, testing::_, testing::_))
-      .Times(1)
-      .WillOnce([&](grpc::ClientContext*, const std::string&,
-                    const mini_fs::CloneChunkRequest& req,
-                    mini_fs::CloneChunkReply* reply) {
+      .Times(expected_ips.size())
+      .WillRepeatedly([&](grpc::ClientContext*, const std::string& target_ip,
+                          const mini_fs::CloneChunkRequest& req,
+                          mini_fs::CloneChunkReply* reply) {
         EXPECT_EQ(req.original_chunk_handle(), old_handle);
         reply->set_success(true);
-        clone_rpc_promise.set_value(req.new_chunk_handle());
+
+        std::lock_guard<std::mutex> lock(mock_mtx);
+        if (allocated_new_handle.empty()) {
+          allocated_new_handle = req.new_chunk_handle();
+        } else {
+          EXPECT_EQ(allocated_new_handle, req.new_chunk_handle());
+        }
+        called_targets.insert(target_ip);
+        if (called_targets.size() == expected_ips.size()) {
+          clone_rpc_promise.set_value();
+        }
         return grpc::Status::OK;
       });
 
@@ -364,36 +389,57 @@ TEST_F(MasterIntegrationTest,
   // 等待 ThreadPool 成功發射 CloneChunk RPC，並取得新配發的 Chunk Handle
   ASSERT_EQ(clone_rpc_future.wait_for(std::chrono::seconds(2)),
             std::future_status::ready);
-  std::string new_handle = clone_rpc_future.get();
-  EXPECT_NE(new_handle, old_handle);
+  clone_rpc_future.get();
 
-  // 5. Act 3: 模擬 ChunkServer 完成硬碟複製，回呼 ReportCloneComplete
-  {
+  const std::string new_handle = allocated_new_handle;
+  EXPECT_FALSE(new_handle.empty());
+  EXPECT_NE(new_handle, old_handle);
+  for (const auto& ip : expected_ips) {
+    EXPECT_EQ(called_targets.count(ip), 1);
+  }
+
+  // 5. Act 3: 模擬 3 台 ChunkServer 陸續回報 ReportCloneComplete
+  auto report_complete = [&](const std::string& cs_id) {
     ::grpc::ServerContext rep_ctx;
     mini_fs::ReportCloneCompleteRequest rep_req;
-    rep_req.set_chunkserver_id("192.168.0.101:50051");
+    rep_req.set_chunkserver_id(cs_id);
     rep_req.set_new_chunk_handle(new_handle);
     rep_req.set_success(true);
     mini_fs::ReportCloneCompleteReply rep_reply;
 
     ASSERT_TRUE(
         master_->ReportCloneComplete(&rep_ctx, &rep_req, &rep_reply).ok());
-  }
+  };
 
-  // 6. Assert 1: Client 甦醒並拿到新的 Chunk Handle 與 Primary
+  report_complete(expected_ips[0]);
+  report_complete(expected_ips[0]);  // 故意重複回報，驗證去重防線
+  report_complete(expected_ips[1]);
+
+  // 進度僅 2/3，Client 必須持續阻塞
+  EXPECT_EQ(client_done_future.wait_for(std::chrono::milliseconds(30)),
+            std::future_status::timeout);
+
+  // 第 3 台回報完成 (3/3)，喚醒 Client
+  report_complete(expected_ips[2]);
+
+  // 6. Assert 1: Client 甦醒並拿到新的 Chunk Handle，且 1 Primary + 2 Secondary
+  // 完整就位
   ASSERT_EQ(client_done_future.wait_for(std::chrono::seconds(2)),
             std::future_status::ready);
   EXPECT_TRUE(client_done_future.get().ok());
   EXPECT_TRUE(cow_rep.success());
   EXPECT_EQ(cow_rep.chunk_handle(), new_handle);
   EXPECT_FALSE(cow_rep.primary_location().empty());
+  EXPECT_EQ(cow_rep.secondary_locations_size(), 2);
 
   // 7. Assert 2: 驗證快照隔離，/docs/snap1.txt 依然安全指向 old_handle
   {
     ::grpc::ServerContext snap_loc_ctx;
+
     mini_fs::GetChunkLocationRequest snap_loc_req;
-    snap_loc_req.set_filename("/docs/snap1.txt");
+    snap_loc_req.set_filename(snap_file_path);
     snap_loc_req.set_chunk_index(0);
+
     mini_fs::GetChunkLocationReply snap_loc_rep;
 
     ASSERT_TRUE(
