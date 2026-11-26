@@ -153,7 +153,7 @@ void CoWCoordinator::OnReportCloneComplete(const std::string& new_handle,
 
     old_handle = it->second;
     auto active_it = active_clones_.find(old_handle);
-    if (active_it != active_clones_.end()) {
+    if (active_it == active_clones_.end()) {
       clone_task_map_.erase(it);
       return;
     }

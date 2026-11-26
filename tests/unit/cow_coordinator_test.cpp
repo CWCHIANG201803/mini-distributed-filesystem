@@ -11,7 +11,7 @@
 #include "master/chunk_manager.h"
 #include "mocks/mock_master_communicators.h"
 #include "mocks/mock_time_engine.h"
-#include "utils/thread_pool.h"
+#include "utils/logger.h"
 
 namespace mini_fs::test {
 using ::testing::_;
@@ -60,40 +60,72 @@ class CoWCoordinatorTest : public ::testing::Test {
 // Test 1: 快樂路徑 (租約過期 -> 分配新 Chunk -> 發送 RPC -> 收到回呼)
 // ============================================================================
 TEST_F(CoWCoordinatorTest, SuccessfulCloneFlow) {
-  std::string old_handle = "ch-1000";
-  std::promise<std::string> rpc_called_promise;
-  auto rpc_called_future = rpc_called_promise.get_future();
+  const std::string old_handle = "ch-1000";
+  const std::vector<std::string> expected_ips = {
+      "192.168.1.100", "192.168.1.101", "192.168.1.102"};
 
-  // 1. 設定 Mock 期望值：預期 CloneChunk 會被呼叫一次
-  EXPECT_CALL(*mock_comm_, CloneChunk(_, "192.168.1.100", _, _))
-      .WillOnce([&](::grpc::ClientContext*, const std::string&,
-                    const ::mini_fs::CloneChunkRequest& req,
-                    ::mini_fs::CloneChunkReply* reply) {
+  std::mutex mock_mtx;
+  std::string allocated_new_handle;
+  std::unordered_set<std::string> called_targets;
+  std::promise<void> all_rpcs_sent_promise;
+  auto all_rpcs_sent_future = all_rpcs_sent_promise.get_future();
+
+  // 1. 預期 3 台 Replica 各收到一次 CloneChunk，且 new_chunk_handle 相同
+  // under the hood of function `WaitForClone`, CloneChunk is called to clone
+  // chunk
+  EXPECT_CALL(*mock_comm_, CloneChunk(_, _, _, _))
+      .Times(expected_ips.size())
+      .WillRepeatedly([&](::grpc::ClientContext*, const std::string& target_ip,
+                          const ::mini_fs::CloneChunkRequest& req,
+                          ::mini_fs::CloneChunkReply* reply) {
+        EXPECT_EQ(req.original_chunk_handle(), old_handle);
         reply->set_success(true);
-        // 通知測試執行緒：RPC 已經成功發射出去了，並把 new_handle 傳出來
-        rpc_called_promise.set_value(req.new_chunk_handle());
+
+        std::lock_guard<std::mutex> lock(mock_mtx);
+        if (allocated_new_handle.empty()) {
+          allocated_new_handle = req.new_chunk_handle();
+        } else {
+          EXPECT_EQ(allocated_new_handle, req.new_chunk_handle());
+        }
+        called_targets.insert(target_ip);
+        if (called_targets.size() == expected_ips.size()) {
+          all_rpcs_sent_promise.set_value();
+        }
         return ::grpc::Status::OK;
       });
 
-  // 2. 模擬 Client 請求 CoW
+  // 2. 模擬 Client 請求 CoW，確認 Lease 過期前處於掛起狀態
   auto cow_future = cow_coordinator_->WaitForClone(old_handle);
-
-  // 此時 Lease 還沒過期，Future 應該還沒解析
   EXPECT_EQ(cow_future.wait_for(std::chrono::milliseconds(10)),
             std::future_status::timeout);
 
   // 3. 推進時間 15 秒 (超越 Lease 的 10 秒)
   time_engine_->Advance(std::chrono::seconds(15));
 
-  // 4. 等待 ThreadPool 真的把 RPC 發送出去 (避免 Race Condition)
-  // 這行確保我們不會在 ThreadPool 還沒做事之前就往下走
-  std::string allocated_new_handle = rpc_called_future.get();
-  EXPECT_NE(allocated_new_handle, "");
+  // 4. 等待 3 台 Replica 的 RPC 全部發射完畢
+  ASSERT_EQ(all_rpcs_sent_future.wait_for(std::chrono::seconds(2)),
+            std::future_status::ready);
+  EXPECT_FALSE(allocated_new_handle.empty());
 
-  // 5. 模擬 ChunkServer 遠端複製完成，透過 RPC 回報給 Master
-  cow_coordinator_->OnReportCloneComplete(allocated_new_handle, true);
+  // 5. 逐台回報，驗證 Barrier 與去重邏輯
+  // async operation.
+  cow_coordinator_->OnReportCloneComplete(allocated_new_handle, "192.168.1.100",
+                                          true);
+  // 故意讓 .100 重複回報一次，不應灌水計數
+  cow_coordinator_->OnReportCloneComplete(allocated_new_handle, "192.168.1.100",
+                                          true);
+  cow_coordinator_->OnReportCloneComplete(allocated_new_handle, "192.168.1.101",
+                                          true);
 
-  // 6. 驗證最終結果：原本掛起的 Client 應該要甦醒並拿到新的 Handle
+  // 進度仍為 2/3，Client 必須持續阻塞
+  EXPECT_EQ(cow_future.wait_for(std::chrono::milliseconds(20)),
+            std::future_status::timeout);
+
+  // 最後一台 .102 回報完成 (3/3)
+  cow_coordinator_->OnReportCloneComplete(allocated_new_handle, "192.168.1.102",
+                                          true);
+
+  // 6. 驗證 Client 立刻甦醒並拿到新的 Handle
   ASSERT_EQ(cow_future.wait_for(std::chrono::milliseconds(100)),
             std::future_status::ready);
   EXPECT_EQ(cow_future.get(), allocated_new_handle);
@@ -104,35 +136,51 @@ TEST_F(CoWCoordinatorTest, SuccessfulCloneFlow) {
 // ============================================================================
 TEST_F(CoWCoordinatorTest, ConcurrentRequestsDeduplication) {
   std::string old_handle = "ch-1000";
-  std::promise<std::string> rpc_called_promise;
-  auto rpc_called_future = rpc_called_promise.get_future();
+  constexpr size_t kReplicaCount = 3;  // 對應 SetUp() 裡註冊的 Replica 數量
 
-  // 🌟 嚴格斷言：即使有多個 Client 等待，RPC 只准發送「一次」
+  std::mutex mock_mtx;
+  std::string allocated_new_handle;
+  std::vector<std::string> called_targets;
+  std::promise<void> all_rpcs_sent_promise;
+  auto all_rpcs_sent_future = all_rpcs_sent_promise.get_future();
+
+  // 🌟 嚴格斷言：3 個 Client 併發等待，仍只觸發一輪 CoW（每台 Replica 各收 1
+  // 次）
   EXPECT_CALL(*mock_comm_, CloneChunk(_, _, _, _))
-      .Times(1)
-      .WillOnce([&](::grpc::ClientContext*, const std::string&,
-                    const ::mini_fs::CloneChunkRequest& req,
-                    ::mini_fs::CloneChunkReply* reply) {
+      .Times(kReplicaCount)
+      .WillRepeatedly([&](::grpc::ClientContext*, const std::string& target_ip,
+                          const ::mini_fs::CloneChunkRequest& req,
+                          ::mini_fs::CloneChunkReply* reply) {
         reply->set_success(true);
-        rpc_called_promise.set_value(req.new_chunk_handle());
+        std::lock_guard<std::mutex> lock(mock_mtx);
+        if (allocated_new_handle.empty()) {
+          allocated_new_handle = req.new_chunk_handle();
+        } else {
+          // 確保所有 Replica 收到的都是同一個 new_handle
+          EXPECT_EQ(allocated_new_handle, req.new_chunk_handle());
+        }
+        called_targets.push_back(target_ip);
+        if (called_targets.size() == kReplicaCount) {
+          all_rpcs_sent_promise.set_value();
+        }
         return ::grpc::Status::OK;
       });
 
-  // 模擬三個不同 Client 在極短時間內幾乎同時觸發 GetChunkLocation
   auto future1 = cow_coordinator_->WaitForClone(old_handle);
   auto future2 = cow_coordinator_->WaitForClone(old_handle);
   auto future3 = cow_coordinator_->WaitForClone(old_handle);
 
-  // 推進時間，觸發協程繼續執行
   time_engine_->Advance(std::chrono::seconds(15));
 
-  // 等待唯一的一次 RPC 發送
-  std::string allocated_new_handle = rpc_called_future.get();
+  // 等待 3 台 Replica 的 RPC 全部發射完畢
+  ASSERT_EQ(all_rpcs_sent_future.wait_for(std::chrono::seconds(2)),
+            std::future_status::ready);
 
-  // 模擬回報完成
-  cow_coordinator_->OnReportCloneComplete(allocated_new_handle, true);
+  // 逐一模擬各台 Replica 回報完成
+  for (const auto& ip : called_targets) {
+    cow_coordinator_->OnReportCloneComplete(allocated_new_handle, ip, true);
+  }
 
-  // 驗證三個 Future 全部都解析為同一個 new_handle
   EXPECT_EQ(future1.get(), allocated_new_handle);
   EXPECT_EQ(future2.get(), allocated_new_handle);
   EXPECT_EQ(future3.get(), allocated_new_handle);
