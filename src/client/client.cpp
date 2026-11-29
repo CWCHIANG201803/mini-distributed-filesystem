@@ -100,7 +100,7 @@ bool Client::AllocateChunk(const std::string& filename, int32_t chunk_index,
     }
 
     retries--;
-    std::this_thread::sleep_for(std::chrono::seconds(retry_delay_ms_));
+    std::this_thread::sleep_for(std::chrono::milliseconds(retry_delay_ms_));
   }
   return false;
 }
@@ -395,8 +395,7 @@ bool Client::InternalSendWriteCommand(
   // try all locations and return as long as there is success
   // can we send request concurrently?
   for (const std::string ip : all_replicas) {
-    if (FetchDataFromChunkServer(primary_ip, chunk_handle, offset, length,
-                                 out_data) &&
+    if (FetchDataFromChunkServer(ip, chunk_handle, offset, length, out_data) &&
         !out_data.empty()) {
       return ::grpc::Status::OK;
     }
