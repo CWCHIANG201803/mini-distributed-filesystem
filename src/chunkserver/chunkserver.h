@@ -25,7 +25,7 @@ class ChunkServer : public mini_fs::ChunkServerService::Service {
               std::unique_ptr<ChunkServerPeerCommunicator> peer_comm,
               const std::string& serverAddress, std::shared_ptr<IFileSystem> fs,
               TimeProvider time_provider = std::chrono::steady_clock::now,
-              uint32_t io_thread_count = 4);
+              uint32_t io_thread_count = 4, uint64_t lease_ttl_seconds = 60);
   ~ChunkServer() = default;  // RAII 自動接管
   void Start();
   bool SendHeartbeatOnce();
@@ -81,6 +81,7 @@ class ChunkServer : public mini_fs::ChunkServerService::Service {
   std::condition_variable_any queue_cv_;  // 支援 std::stop_token 的 CV
 
   std::vector<std::jthread> io_workers_;
+  uint64_t lease_ttl_seconds_;
 };
 
 }  // namespace mini_fs
