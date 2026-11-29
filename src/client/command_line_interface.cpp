@@ -68,6 +68,15 @@ CommandLineInterface::CommandLineInterface(Client& client, std::ostream& out)
            << " (Code: " << status.error_code() << ")\n";
     }
   };
+
+  cmd_map_["snapshot"] = [this](std::stringstream& ss) {
+    std::string source_name;
+    std::string target_name;
+    if (!(ss >> source_name >> target_name)) {
+      out_ << "Usage: snapshot <source> <target>\n";
+      return;
+    }
+  };
 }
 
 bool CommandLineInterface::ExecuteLine(const std::string& line) {

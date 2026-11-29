@@ -27,6 +27,10 @@ class ClientMasterCommunicator {
   virtual grpc::Status DeleteFile(grpc::ClientContext* context,
                                   const mini_fs::DeleteFileRequest& request,
                                   mini_fs::DeleteFileReply* reply) = 0;
+
+  virtual grpc::Status CreateSnapshot(grpc::ClientContext* context,
+                                      const ::mini_fs::SnapshotRequest& request,
+                                      mini_fs::SnapshotResponse* response) = 0;
 };
 
 class ClientChunkServerCommunicator {

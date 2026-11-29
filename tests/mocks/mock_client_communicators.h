@@ -27,6 +27,10 @@ class MockClientMasterCommunicator : public ClientMasterCommunicator {
               (::grpc::ClientContext*, const mini_fs::AllocateChunkRequest&,
                ::mini_fs::AllocateChunkReply*),
               (override));
+  MOCK_METHOD(::grpc::Status, CreateSnapshot,
+              (grpc::ClientContext * context, const ::mini_fs::SnapshotRequest&,
+               mini_fs::SnapshotResponse*),
+              (override));
 };
 
 class MockClientChunkServerCommunicator : public ClientChunkServerCommunicator {

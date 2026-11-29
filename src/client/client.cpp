@@ -403,4 +403,9 @@ bool Client::InternalSendWriteCommand(
 
   return ::grpc::Status(::grpc::StatusCode::NOT_FOUND, "Unable to read file");
 }
+
+::grpc::Status Client::Snapshot(const std::string& source,
+                                const std::string& target) {
+  return ::grpc::Status(::grpc::StatusCode::NOT_FOUND, "Something goes wrong");
+}
 }  // namespace mini_fs

@@ -35,6 +35,12 @@ class GrpcClientMasterCommunicator : public ClientMasterCommunicator {
     return stub_->AllocateChunk(context, request, reply);
   }
 
+  grpc::Status CreateSnapshot(grpc::ClientContext* context,
+                              const ::mini_fs::SnapshotRequest& request,
+                              mini_fs::SnapshotResponse* reply) override {
+    return stub_->CreateSnapshot(context, request, reply);
+  }
+
  private:
   std::unique_ptr<mini_fs::MasterService::Stub> stub_;
 };
