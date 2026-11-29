@@ -61,6 +61,7 @@ CommandLineInterface::CommandLineInterface(Client& client, std::ostream& out)
     if (status.ok()) {
       out_ << "[SUCCESS] Read " << length << " bytes from " << file_name
            << "\n";
+      out_ << "The read content: " << out_data << "\n";
     } else {
       // 透過 gRPC Status 拿到詳細的錯誤訊息，這比單純的 bool 好用多了
       out_ << "[ERROR] Read failed: " << status.error_message()
