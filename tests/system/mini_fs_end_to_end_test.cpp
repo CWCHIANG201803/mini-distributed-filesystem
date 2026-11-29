@@ -70,6 +70,13 @@ class MiniFSEndToEndTest : public ::testing::Test {
   std::vector<std::unique_ptr<ChunkServer>> chunk_services_;
   std::vector<std::unique_ptr<grpc::Server>> chunk_servers_;
   std::string master_wal_path_;
+  std::string chunk_storage_dir_;
+
+  void CleanTestArtifacts() {
+    std::error_code ec;
+    std::filesystem::remove(master_wal_path_, ec);
+    std::filesystem::remove_all(chunk_storage_dir_, ec);
+  }
 
   void SetUp() override {
     Logger::enable_info = true;
@@ -78,13 +85,14 @@ class MiniFSEndToEndTest : public ::testing::Test {
     // 1. Start Master (corresponding to your RunMaster, but don't call Wait)
     // very important, or old history will rerun again to show odd result
     master_wal_path_ = "/tmp/mini_fs_master.log";
-    if (std::filesystem::exists(master_wal_path_)) {
-      std::filesystem::remove(master_wal_path_);
-    }
+    chunk_storage_dir_ = "/tmp/mini_fs_chunks";
+    CleanTestArtifacts();
+
     uint64_t trash_ttl_seconds = 2;
+    uint64_t lease_ttl_seconds = 2;
     master_service_ = std::make_unique<Master>(
         master_wal_path_, std::make_unique<GrpcMasterChunkServerCommunicator>(),
-        true, trash_ttl_seconds);
+        true, trash_ttl_seconds, lease_ttl_seconds);
     grpc::ServerBuilder master_builder;
     master_builder.AddListeningPort("127.0.0.1:50051",
                                     grpc::InsecureServerCredentials());
@@ -135,6 +143,8 @@ class MiniFSEndToEndTest : public ::testing::Test {
     for (auto& cs : chunk_services_) {
       cs->Stop();
     }
+
+    CleanTestArtifacts();
   }
 };
 
@@ -228,7 +238,7 @@ TEST_F(MiniFSEndToEndTest, EndToEndLazyDeletionAndReclamation) {
 
   // The sandbox of ChunkServer is /tmp/mini_fs_chunks
   std::filesystem::path chunk_path =
-      std::filesystem::path("/tmp/mini_fs_chunks") / chunk_handle;
+      std::filesystem::path(chunk_storage_dir_) / chunk_handle;
   EXPECT_TRUE(std::filesystem::exists(chunk_path))
       << "Physical chunk file should exist before deletion.";
 

@@ -11,12 +11,14 @@ ChunkServer::ChunkServer(
     std::unique_ptr<ChunkServerMasterCommunicator> master_comm,
     std::unique_ptr<ChunkServerPeerCommunicator> peer_comm,
     const std::string& serverAddress, std::shared_ptr<IFileSystem> fs,
-    TimeProvider time_provider, uint32_t io_thread_count)
+    TimeProvider time_provider, uint32_t io_thread_count,
+    uint64_t lease_ttl_seconds)
     : master_comm_(std::move(master_comm)),
       peer_comm_(std::move(peer_comm)),
       serverAddress_(serverAddress),
       fs_(fs),
-      time_provider_(std::move(time_provider)) {
+      time_provider_(std::move(time_provider)),
+      lease_ttl_seconds_(lease_ttl_seconds) {
   LOG_INFO("[ChunkServer] Init the chunk server " << serverAddress_);
 
   for (uint32_t i = 0; i < io_thread_count; ++i) {
@@ -31,8 +33,11 @@ bool ChunkServer::SendHeartbeatOnce() {
 
   mini_fs::HeartbeatReply rep;
 
-  for (auto active_primary_lease : active_primary_leases_) {
-    req.add_request_lease_extensions(active_primary_lease.first);
+  {
+    std::unique_lock<std::shared_mutex> lock(lease_mtx_);
+    for (auto active_primary_lease : active_primary_leases_) {
+      req.add_request_lease_extensions(active_primary_lease.first);
+    }
   }
 
   ::grpc::Status status = master_comm_->SendHeartbeat(&context, req, &rep);
@@ -58,8 +63,8 @@ bool ChunkServer::SendHeartbeatOnce() {
     // create a new unordered_map and later exchange!
     std::unordered_map<std::string, std::chrono::steady_clock::time_point>
         next_leases;
-    auto new_expire_time =
-        std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    auto new_expire_time = std::chrono::steady_clock::now() +
+                           std::chrono::seconds(lease_ttl_seconds_);
 
     for (const auto& granted_chunk : rep.granted_lease_extensions()) {
       next_leases[granted_chunk] = new_expire_time;
@@ -301,9 +306,9 @@ void ChunkServer::Stop() { heartbeat_thread_.request_stop(); }
     // 1. 執行耗時的硬碟 I/O
     bool success = this->fs_->CloneChunk(src_handle, dest_handle);
 
-    LOG_ERROR("[ChunkServer IO] " << (success ? "Failed" : "Successfully")
-                                  << " to clone " << src_handle << " to "
-                                  << dest_handle);
+    LOG_INFO("[ChunkServer IO] " << (success ? "Successfully" : "Failed")
+                                 << " to clone " << src_handle << " to "
+                                 << dest_handle);
 
     // 2. 執行回報邏輯
     ::grpc::ClientContext ctx;
