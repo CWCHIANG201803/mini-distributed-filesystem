@@ -70,11 +70,20 @@ CommandLineInterface::CommandLineInterface(Client& client, std::ostream& out)
   };
 
   cmd_map_["snapshot"] = [this](std::stringstream& ss) {
-    std::string source_name;
-    std::string target_name;
-    if (!(ss >> source_name >> target_name)) {
+    std::string source;
+    std::string target;
+    if (!(ss >> source >> target)) {
       out_ << "Usage: snapshot <source> <target>\n";
       return;
+    }
+
+    ::grpc::Status status = client_.Snapshot(source, target);
+    if (status.ok()) {
+      out_ << "[SUCCESS] Snapshot from " << source << " to " << target << "\n";
+    } else {
+      out_ << "[ERROR] Snapshot failed." << "\n"
+           << status.error_message() << " (Code: " << status.error_code()
+           << ")\n";
     }
   };
 }

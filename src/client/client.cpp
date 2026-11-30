@@ -406,6 +406,24 @@ bool Client::InternalSendWriteCommand(
 
 ::grpc::Status Client::Snapshot(const std::string& source,
                                 const std::string& target) {
-  return ::grpc::Status(::grpc::StatusCode::NOT_FOUND, "Something goes wrong");
+  ::grpc::ClientContext context;
+  mini_fs::SnapshotRequest req;
+  req.set_source_path(source);
+  req.set_target_path(target);
+
+  mini_fs::SnapshotResponse rep;
+
+  ::grpc::Status status = master_comm_->CreateSnapshot(&context, req, &rep);
+
+  if (!status.ok()) {
+    LOG_ERROR("[Client] Snapshot RPC failed: " << status.error_message());
+    return status;
+  }
+
+  if (!rep.success()) {
+    return ::grpc::Status(::grpc::StatusCode::INTERNAL,
+                          "Master rejected snapshot request");
+  }
+  return ::grpc::Status::OK;
 }
 }  // namespace mini_fs
