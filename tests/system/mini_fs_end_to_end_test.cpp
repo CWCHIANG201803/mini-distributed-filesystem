@@ -277,4 +277,49 @@ TEST_F(MiniFSEndToEndTest, EndToEndLazyDeletionAndReclamation) {
 
   LOG_INFO("[Test] >>> 🎉 Lazy Deletion End-to-End Verification Passed!");
 }
+
+TEST_F(MiniFSEndToEndTest, EndToEndSnapshotCopyOnWrite) {
+  auto channel = grpc::CreateChannel("127.0.0.1:50051",
+                                     grpc::InsecureChannelCredentials());
+  Client client(std::make_unique<GrpcClientMasterCommunicator>(channel),
+                std::make_unique<GrpcClientChunkServerCommunicator>(),
+                "Snapshot-E2E-Client", 500);
+
+  const std::string src_file = "/snap_e2e/origin.txt";
+  const std::string snap_file = "/snap_e2e/snapshot.txt";
+  const std::string v1_data = "Initial Snapshot Content V1";
+  const std::string v2_data = "Mutated Origin Content V2!!";
+
+  // 1. 建立來源檔、配發 Chunk 並寫入初始資料（透過 WriteFile 觸發真實 Lease
+  // 核發）
+  ASSERT_TRUE(client.CreateFile(src_file));
+  std::string orig_handle, primary_ip;
+  std::vector<std::string> secondary_ips;
+  ASSERT_TRUE(client.AllocateChunk(src_file, 0, orig_handle, primary_ip,
+                                   secondary_ips));
+  ASSERT_TRUE(client.WriteFile(src_file, v1_data, 0).ok());
+
+  // 2. 執行 Snapshot
+  ASSERT_TRUE(client.Snapshot(src_file, snap_file).ok());
+
+  // 3. 立即對來源檔寫入新資料（預期觸發：等待舊 Lease 過期 -> Fan-Out
+  // CloneChunk -> 3 台回報 -> 切換 Handle）
+  ASSERT_TRUE(client.WriteFile(src_file, v2_data, 0).ok());
+
+  // 4. 驗證 Metadata 隔離：來源檔已切換至新 Handle，快照檔仍指向原 Handle
+  std::string src_handle_after, snap_handle_after;
+  ASSERT_TRUE(client.GetChunkLocationFromMaster(src_file, 0, src_handle_after,
+                                                primary_ip, secondary_ips));
+  ASSERT_TRUE(client.GetChunkLocationFromMaster(snap_file, 0, snap_handle_after,
+                                                primary_ip, secondary_ips));
+  EXPECT_NE(src_handle_after, orig_handle);
+  EXPECT_EQ(snap_handle_after, orig_handle);
+
+  // 5. 驗證實際位元組內容完全隔離且無損毀
+  std::string read_src, read_snap;
+  ASSERT_TRUE(client.ReadFile(src_file, 0, v2_data.size(), read_src).ok());
+  ASSERT_TRUE(client.ReadFile(snap_file, 0, v1_data.size(), read_snap).ok());
+  EXPECT_EQ(read_src, v2_data);
+  EXPECT_EQ(read_snap, v1_data);
+}
 }  // namespace mini_fs
