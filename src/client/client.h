@@ -69,7 +69,8 @@ class Client {
                            const std::string& data, size_t offset);
   ::grpc::Status ReadFile(const std::string& file_name, int offset, int length,
                           std::string& out_data);
-  ::grpc::Status Snapshot(const std::string& source, const std::string& target);
+  ::grpc::Status Snapshot(const std::string& source_path,
+                          const std::string& target_path);
 
  private:
   std::unique_ptr<ClientMasterCommunicator> master_comm_;

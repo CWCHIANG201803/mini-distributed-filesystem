@@ -295,31 +295,53 @@ TEST_F(MiniFSEndToEndTest, EndToEndSnapshotCopyOnWrite) {
   ASSERT_TRUE(client.CreateFile(src_file));
   std::string orig_handle, primary_ip;
   std::vector<std::string> secondary_ips;
-  ASSERT_TRUE(client.AllocateChunk(src_file, 0, orig_handle, primary_ip,
-                                   secondary_ips));
-  ASSERT_TRUE(client.WriteFile(src_file, v1_data, 0).ok());
+  ASSERT_TRUE(
+      client.AllocateChunk(src_file, 0, orig_handle, primary_ip, secondary_ips))
+      << "Failed to allocate chunk for source file.";
+
+  ::grpc::Status write_v1_status = client.WriteFile(src_file, v1_data, 0);
+  ASSERT_TRUE(write_v1_status.ok())
+      << "Initial write failed: " << write_v1_status.error_message();
 
   // 2. 執行 Snapshot
-  ASSERT_TRUE(client.Snapshot(src_file, snap_file).ok());
+  ::grpc::Status snap_status = client.Snapshot(src_file, snap_file);
+  ASSERT_TRUE(snap_status.ok())
+      << "Snapshot RPC failed: " << snap_status.error_message();
+  // 3. 立即對原檔寫入新資料
+  //    預期走完整控制面與資料面：
+  //    攔截 SnapshotPending -> 協程等待舊 Lease (2s) 過期 ->
+  //    Fan-Out CloneChunk 至 3 台 ChunkServer -> 3 台 ReportCloneComplete ->
+  //    Master 切換原檔至新 Chunk Handle 並放行寫入
+  ::grpc::Status write_v2_status = client.WriteFile(src_file, v2_data, 0);
+  ASSERT_TRUE(write_v2_status.ok()) << "Post-snapshot write (CoW) failed: "
+                                    << write_v2_status.error_message();
 
-  // 3. 立即對來源檔寫入新資料（預期觸發：等待舊 Lease 過期 -> Fan-Out
-  // CloneChunk -> 3 台回報 -> 切換 Handle）
-  ASSERT_TRUE(client.WriteFile(src_file, v2_data, 0).ok());
-
-  // 4. 驗證 Metadata 隔離：來源檔已切換至新 Handle，快照檔仍指向原 Handle
+  // 4. 驗證 Metadata 隔離：原檔指向新 Handle，快照檔保留舊 Handle
   std::string src_handle_after, snap_handle_after;
   ASSERT_TRUE(client.GetChunkLocationFromMaster(src_file, 0, src_handle_after,
                                                 primary_ip, secondary_ips));
   ASSERT_TRUE(client.GetChunkLocationFromMaster(snap_file, 0, snap_handle_after,
                                                 primary_ip, secondary_ips));
-  EXPECT_NE(src_handle_after, orig_handle);
-  EXPECT_EQ(snap_handle_after, orig_handle);
+  EXPECT_NE(src_handle_after, orig_handle)
+      << "Source file should point to a newly cloned chunk handle after CoW.";
+  EXPECT_EQ(snap_handle_after, orig_handle)
+      << "Snapshot file should still reference the original chunk handle.";
 
   // 5. 驗證實際位元組內容完全隔離且無損毀
-  std::string read_src, read_snap;
-  ASSERT_TRUE(client.ReadFile(src_file, 0, v2_data.size(), read_src).ok());
-  ASSERT_TRUE(client.ReadFile(snap_file, 0, v1_data.size(), read_snap).ok());
-  EXPECT_EQ(read_src, v2_data);
-  EXPECT_EQ(read_snap, v1_data);
+  std::string read_src_data;
+  std::string read_snap_data;
+  ASSERT_TRUE(client.ReadFile(src_file, 0, v2_data.size(), read_src_data).ok())
+      << "Failed to read mutated source file.";
+  ASSERT_TRUE(
+      client.ReadFile(snap_file, 0, v1_data.size(), read_snap_data).ok())
+      << "Failed to read snapshot file.";
+
+  EXPECT_EQ(read_src_data, v2_data);
+  EXPECT_EQ(read_snap_data, v1_data);
+
+  LOG_INFO(
+      "[Test] >>> Snapshot CoW End-to-End Verification Passed! "
+      "Origin="
+      << src_handle_after << ", Snapshot=" << snap_handle_after);
 }
 }  // namespace mini_fs

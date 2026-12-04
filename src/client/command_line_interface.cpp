@@ -59,8 +59,8 @@ CommandLineInterface::CommandLineInterface(Client& client, std::ostream& out)
         client_.ReadFile(file_name, offset, length, out_data);
 
     if (status.ok()) {
-      out_ << "[SUCCESS] Read " << length << " bytes from " << file_name
-           << "\n";
+      out_ << "[SUCCESS] Read " << out_data.size() << " bytes from "
+           << file_name << "\n";
       out_ << "The read content: " << out_data << "\n";
     } else {
       // 透過 gRPC Status 拿到詳細的錯誤訊息，這比單純的 bool 好用多了
@@ -70,20 +70,19 @@ CommandLineInterface::CommandLineInterface(Client& client, std::ostream& out)
   };
 
   cmd_map_["snapshot"] = [this](std::stringstream& ss) {
-    std::string source;
-    std::string target;
-    if (!(ss >> source >> target)) {
-      out_ << "Usage: snapshot <source> <target>\n";
+    std::string source_path, target_path;
+    if (!(ss >> source_path >> target_path)) {
+      out_ << "Usage: snapshot <source_path> <target_path>\n";
       return;
     }
 
-    ::grpc::Status status = client_.Snapshot(source, target);
+    ::grpc::Status status = client_.Snapshot(source_path, target_path);
     if (status.ok()) {
-      out_ << "[SUCCESS] Snapshot from " << source << " to " << target << "\n";
+      out_ << "[SUCCESS] Snapshot created from " << source_path << " to "
+           << target_path << "\n";
     } else {
-      out_ << "[ERROR] Snapshot failed." << "\n"
-           << status.error_message() << " (Code: " << status.error_code()
-           << ")\n";
+      out_ << "[ERROR] Snapshot failed: " << status.error_message()
+           << " (Code: " << status.error_code() << ")\n";
     }
   };
 }
