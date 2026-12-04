@@ -15,6 +15,7 @@
 #include "mini_fs.grpc.pb.h"
 #include "network/chunkserver_communicators.h"
 #include "staging_buffer.h"
+#include "utils/constants.h"
 
 namespace mini_fs {
 using TimeProvider = std::function<std::chrono::steady_clock::time_point()>;
@@ -25,7 +26,9 @@ class ChunkServer : public mini_fs::ChunkServerService::Service {
               std::unique_ptr<ChunkServerPeerCommunicator> peer_comm,
               const std::string& serverAddress, std::shared_ptr<IFileSystem> fs,
               TimeProvider time_provider = std::chrono::steady_clock::now,
-              uint32_t io_thread_count = 4, uint64_t lease_ttl_seconds = 60);
+              uint32_t io_thread_count = 4,
+              uint64_t lease_ttl_seconds =
+                  mini_fs::constants::master::LEASE_TTL_SECONDS);
   ~ChunkServer() = default;  // RAII 自動接管
   void Start();
   bool SendHeartbeatOnce();

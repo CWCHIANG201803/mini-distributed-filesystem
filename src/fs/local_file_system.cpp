@@ -1,5 +1,6 @@
 #include "local_file_system.h"
 
+#include <atomic>
 #include <fstream>
 
 #include "utils/logger.h"
@@ -201,15 +202,22 @@ bool LocalFileSystem::CloneChunk(const std::string& original_handle,
     fs::create_directories(parent_dir, ec);
   }
 
+  // 產生同目錄下的唯一暫存檔名，避免多台 ChunkServer 併發寫入同一目標檔
+  static std::atomic<uint64_t> tmp_seq{0};
+  fs::path temp_path =
+      dest_path.string() + ".tmp." + std::to_string(tmp_seq.fetch_add(1));
+
+  bool cloned = false;
+
 #if defined(__APPLE__)
   // macOS APFS Clone
   if (clonefile(src_path.c_str(), dest_path.c_str(), 0) == 0) {
     LOG_INFO(
         "[LocalFS] Successfully cloned via APFS clonefile: " << new_handle);
-    return true;
+    cloned = true;
+  } else {
+    LOG_INFO("[LocalFS] APFS clonefile failed, falling back to copy_file.");
   }
-  LOG_INFO("[LocalFS] APFS clonefile failed, falling back to copy_file.");
-
 #elif defined(__linux__)
   auto try_ficlone = [&]() -> bool {
     int src_fd = open(src_path.c_str(), O_RDONLY);
@@ -222,16 +230,21 @@ bool LocalFileSystem::CloneChunk(const std::string& original_handle,
     }
 
     int result = ioctl(dest_fd, FICLONE, src_fd);
-
     close(dest_fd);
     close(src_fd);
 
-    return result == 0;
+    if (result != 0) {
+      std::error_code rm_ec;
+      fs::remove(temp_path, rm_ec);
+      return false;
+    }
+
+    return true;
   };
 
   if (try_ficlone()) {
     LOG_INFO("[LocalFS] Successfully cloned via Linux FICLONE: " << new_handle);
-    return true;
+    cloned = true;
   }
 #endif
 

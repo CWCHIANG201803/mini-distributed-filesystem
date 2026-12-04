@@ -50,7 +50,7 @@ bool Client::CreateFile(const std::string& file_name) {
     }
 
     retries--;
-    std::this_thread::sleep_for(std::chrono::seconds(retry_delay_ms_));
+    std::this_thread::sleep_for(std::chrono::milliseconds(retry_delay_ms_));
   }
   return false;
 }
@@ -404,15 +404,19 @@ bool Client::InternalSendWriteCommand(
   return ::grpc::Status(::grpc::StatusCode::NOT_FOUND, "Unable to read file");
 }
 
-::grpc::Status Client::Snapshot(const std::string& source,
-                                const std::string& target) {
+::grpc::Status Client::Snapshot(const std::string& source_path,
+                                const std::string& target_path) {
+  if (source_path.empty() || target_path.empty()) {
+    return ::grpc::Status(::grpc::StatusCode::INVALID_ARGUMENT,
+                          "Source and target paths cannot be empty");
+  }
+
   ::grpc::ClientContext context;
   mini_fs::SnapshotRequest req;
-  req.set_source_path(source);
-  req.set_target_path(target);
+  req.set_source_path(source_path);
+  req.set_target_path(target_path);
 
   mini_fs::SnapshotResponse rep;
-
   ::grpc::Status status = master_comm_->CreateSnapshot(&context, req, &rep);
 
   if (!status.ok()) {
@@ -421,6 +425,8 @@ bool Client::InternalSendWriteCommand(
   }
 
   if (!rep.success()) {
+    LOG_ERROR("[Client] Master rejected snapshot from " << source_path << " to "
+                                                        << target_path);
     return ::grpc::Status(::grpc::StatusCode::INTERNAL,
                           "Master rejected snapshot request");
   }
