@@ -155,6 +155,7 @@ add_executable(mini_fs_unit_tests
                 tests/unit/command_line_interface_test.cpp
                 tests/unit/staging_buffer_test.cpp
                 tests/unit/wal_manager_test.cpp
+                tests/unit/logger_test.cc
                 src/master/master.cpp
                 src/chunkserver/chunkserver.cpp
                 src/master/namespace_manager.cpp
