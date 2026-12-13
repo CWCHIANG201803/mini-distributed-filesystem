@@ -449,4 +449,324 @@ TEST_F(MasterIntegrationTest,
   }
 }
 
+TEST_F(MasterIntegrationTest, WalReplayRestoresSnapshotAndTriggersCoW) {
+  RegisterFakeChunkServers(3);
+  const std::vector<std::string> expected_ips = {
+      "192.168.0.101:50051", "192.168.0.102:50051", "192.168.0.103:50051"};
+
+  const std::string src_file = "/docs/original.txt";
+  const std::string target_file = "/docs/backup.txt";
+  CreateFakeFile(src_file);
+
+  // collect the old handle by sending request
+  std::string src_handle;
+  {
+    ::grpc::ServerContext loc_ctx;
+
+    mini_fs::GetChunkLocationRequest loc_req;
+    loc_req.set_filename(src_file);
+    loc_req.set_chunk_index(0);
+
+    mini_fs::GetChunkLocationReply loc_rep;
+
+    ASSERT_TRUE(master_->GetChunkLocation(&loc_ctx, &loc_req, &loc_rep).ok());
+    src_handle = loc_rep.chunk_handle();
+    ASSERT_FALSE(src_handle.empty());
+  }
+
+  {
+    ::grpc::ServerContext snap_ctx;
+
+    mini_fs::SnapshotRequest snap_req;
+    snap_req.set_source_path(src_file);
+    snap_req.set_target_path(target_file);
+
+    mini_fs::SnapshotResponse snap_rep;
+
+    ::grpc::Status snap_status =
+        master_->CreateSnapshot(&snap_ctx, &snap_req, &snap_rep);
+
+    ASSERT_TRUE(snap_status.ok());
+    ASSERT_TRUE(snap_rep.success());
+  }
+
+  master_.reset();
+
+  auto mock_comm_reboot = std::make_unique<
+      ::testing::NiceMock<MockMasterChunkServerCommunicator>>();
+  ON_CALL(*mock_comm_reboot,
+          GrantLease(testing::_, testing::_, testing::_, testing::_))
+      .WillByDefault([](grpc::ClientContext*, const std::string&,
+                        const mini_fs::GrantLeaseRequest&,
+                        mini_fs::GrantLeaseReply* reply) {
+        reply->set_success(true);
+        return grpc::Status::OK;
+      });
+
+  auto* mock_ptr = mock_comm_reboot.get();
+
+  std::mutex mock_mtx;
+  std::string target_handle_new;
+  std::unordered_set<std::string> called_targets;
+  std::promise<void> clone_rpc_promise;
+  auto clone_rpc_future = clone_rpc_promise.get_future();
+
+  EXPECT_CALL(*mock_ptr,
+              CloneChunk(testing::_, testing::_, testing::_, testing::_))
+      .Times(expected_ips.size())
+      .WillRepeatedly([&](grpc::ClientContext*, const std::string& target_ip,
+                          const mini_fs::CloneChunkRequest& req,
+                          mini_fs::CloneChunkReply* reply) {
+        EXPECT_EQ(req.original_chunk_handle(), src_handle);
+        reply->set_success(true);
+
+        std::lock_guard<std::mutex> lock(mock_mtx);
+        if (target_handle_new.empty()) {
+          target_handle_new = req.new_chunk_handle();
+        } else {
+          EXPECT_EQ(target_handle_new, req.new_chunk_handle());
+        }
+        called_targets.insert(target_ip);
+        if (called_targets.size() == expected_ips.size()) {
+          clone_rpc_promise.set_value();
+        }
+        return grpc::Status::OK;
+      });
+
+  // 2. 重新實例化 master_，建構子內部會自動讀取同一個 test_log_path_ 來還原狀態
+  master_ = std::make_unique<mini_fs::Master>(
+      test_log_path_, std::move(mock_comm_reboot), false,
+      mini_fs::constants::master::TRASH_TTL_SECONDS,
+      mini_fs::constants::master::LEASE_TTL_SECONDS,
+      [this]() { return GetFakeNow(); });
+
+  RegisterFakeChunkServers(3);
+
+  // 1. 背景發起 GetChunkLocation(target_file) 來觸發 CoW（會阻塞直到 3
+  // 台回報完成）
+  mini_fs::GetChunkLocationReply target_rep;
+  auto cow_call_future = std::async(std::launch::async, [&]() {
+    ::grpc::ServerContext loc_ctx;
+    mini_fs::GetChunkLocationRequest loc_req;
+    loc_req.set_filename(target_file);
+    loc_req.set_chunk_index(0);
+    return master_->GetChunkLocation(&loc_ctx, &loc_req, &target_rep);
+  });
+
+  ASSERT_EQ(clone_rpc_future.wait_for(std::chrono::seconds(2)),
+            std::future_status::ready);
+  clone_rpc_future.get();
+
+  ASSERT_FALSE(target_handle_new.empty());
+  EXPECT_NE(src_handle, target_handle_new);
+
+  // 5. Act 3: 模擬 3 台 ChunkServer 陸續回報 ReportCloneComplete
+  auto report_complete = [&](const std::string& cs_id) {
+    ::grpc::ServerContext rep_ctx;
+    mini_fs::ReportCloneCompleteRequest rep_req;
+    rep_req.set_chunkserver_id(cs_id);
+    rep_req.set_new_chunk_handle(target_handle_new);
+    rep_req.set_success(true);
+    mini_fs::ReportCloneCompleteReply rep_reply;
+
+    ASSERT_TRUE(
+        master_->ReportCloneComplete(&rep_ctx, &rep_req, &rep_reply).ok());
+  };
+
+  for (const auto& ip : expected_ips) {
+    report_complete(ip);
+  }
+
+  ASSERT_EQ(cow_call_future.wait_for(std::chrono::seconds(2)),
+            std::future_status::ready);
+  const auto status = cow_call_future.get();
+  ASSERT_TRUE(status.ok()) << "RPC failed " << status.error_message();
+
+  EXPECT_EQ(target_rep.chunk_handle(), target_handle_new);
+
+  // 5. 隔離與收斂驗證：查詢原檔仍指向 src_handle，且不會再觸發第 4 次
+  // CloneChunk
+  {
+    ::grpc::ServerContext loc_ctx;
+    mini_fs::GetChunkLocationRequest loc_req;
+    loc_req.set_filename(src_file);
+    loc_req.set_chunk_index(0);
+    mini_fs::GetChunkLocationReply src_rep;
+
+    ASSERT_TRUE(master_->GetChunkLocation(&loc_ctx, &loc_req, &src_rep).ok());
+    EXPECT_EQ(src_rep.chunk_handle(), src_handle);
+  }
+}
+
+TEST_F(MasterIntegrationTest, WalReplayPersistsCoWHandleSwitch) {
+  RegisterFakeChunkServers(3);
+  const std::vector<std::string> expected_ips = {
+      "192.168.0.101:50051", "192.168.0.102:50051", "192.168.0.103:50051"};
+
+  const std::string src_file = "/docs/original.txt";
+  const std::string target_file = "/docs/backup.txt";
+  CreateFakeFile(src_file);
+
+  // collect the old handle by sending request
+  std::string src_handle;
+  {
+    ::grpc::ServerContext loc_ctx;
+
+    mini_fs::GetChunkLocationRequest loc_req;
+    loc_req.set_filename(src_file);
+    loc_req.set_chunk_index(0);
+
+    mini_fs::GetChunkLocationReply loc_rep;
+
+    ASSERT_TRUE(master_->GetChunkLocation(&loc_ctx, &loc_req, &loc_rep).ok());
+    src_handle = loc_rep.chunk_handle();
+    ASSERT_FALSE(src_handle.empty());
+  }
+
+  {
+    ::grpc::ServerContext snap_ctx;
+
+    mini_fs::SnapshotRequest snap_req;
+    snap_req.set_source_path(src_file);
+    snap_req.set_target_path(target_file);
+
+    mini_fs::SnapshotResponse snap_rep;
+
+    ::grpc::Status snap_status =
+        master_->CreateSnapshot(&snap_ctx, &snap_req, &snap_rep);
+
+    ASSERT_TRUE(snap_status.ok());
+    ASSERT_TRUE(snap_rep.success());
+  }
+
+  std::mutex mock_mtx;
+  std::string target_handle_new;
+  std::unordered_set<std::string> called_targets;
+  std::promise<void> clone_rpc_promise;
+  auto clone_rpc_future = clone_rpc_promise.get_future();
+
+  EXPECT_CALL(*mock_comm_,
+              CloneChunk(testing::_, testing::_, testing::_, testing::_))
+      .Times(expected_ips.size())
+      .WillRepeatedly([&](grpc::ClientContext*, const std::string& target_ip,
+                          const mini_fs::CloneChunkRequest& req,
+                          mini_fs::CloneChunkReply* reply) {
+        EXPECT_EQ(req.original_chunk_handle(), src_handle);
+        reply->set_success(true);
+
+        std::lock_guard<std::mutex> lock(mock_mtx);
+        if (target_handle_new.empty()) {
+          target_handle_new = req.new_chunk_handle();
+        } else {
+          EXPECT_EQ(target_handle_new, req.new_chunk_handle());
+        }
+        called_targets.insert(target_ip);
+        if (called_targets.size() == expected_ips.size()) {
+          clone_rpc_promise.set_value();
+        }
+        return grpc::Status::OK;
+      });
+
+  // 1. 背景發起 GetChunkLocation(target_file) 來觸發 CoW（會阻塞直到 3
+  // 台回報完成）
+  mini_fs::GetChunkLocationReply target_rep;
+  auto cow_call_future = std::async(std::launch::async, [&]() {
+    ::grpc::ServerContext loc_ctx;
+    mini_fs::GetChunkLocationRequest loc_req;
+    loc_req.set_filename(target_file);
+    loc_req.set_chunk_index(0);
+    return master_->GetChunkLocation(&loc_ctx, &loc_req, &target_rep);
+  });
+
+  EXPECT_EQ(cow_call_future.wait_for(std::chrono::milliseconds(50)),
+            std::future_status::timeout);
+
+  FastForwardTime(
+      std::chrono::seconds(mini_fs::constants::master::LEASE_TTL_SECONDS + 1));
+  RegisterFakeChunkServers(3);
+  TriggerSweepOnce();
+
+  ASSERT_EQ(clone_rpc_future.wait_for(std::chrono::seconds(2)),
+            std::future_status::ready);
+  clone_rpc_future.get();
+
+  ASSERT_FALSE(target_handle_new.empty());
+  EXPECT_NE(src_handle, target_handle_new);
+
+  // 5. Act 3: 模擬 3 台 ChunkServer 陸續回報 ReportCloneComplete
+  auto report_complete = [&](const std::string& cs_id) {
+    ::grpc::ServerContext rep_ctx;
+    mini_fs::ReportCloneCompleteRequest rep_req;
+    rep_req.set_chunkserver_id(cs_id);
+    rep_req.set_new_chunk_handle(target_handle_new);
+    rep_req.set_success(true);
+    mini_fs::ReportCloneCompleteReply rep_reply;
+
+    ASSERT_TRUE(
+        master_->ReportCloneComplete(&rep_ctx, &rep_req, &rep_reply).ok());
+  };
+
+  for (const auto& ip : expected_ips) {
+    report_complete(ip);
+  }
+
+  ASSERT_EQ(cow_call_future.wait_for(std::chrono::seconds(2)),
+            std::future_status::ready);
+  ASSERT_TRUE(cow_call_future.get().ok());
+  EXPECT_EQ(target_rep.chunk_handle(), target_handle_new);
+
+  master_.reset();
+  auto mock_comm_reboot = std::make_unique<
+      ::testing::NiceMock<MockMasterChunkServerCommunicator>>();
+
+  ON_CALL(*mock_comm_reboot,
+          GrantLease(testing::_, testing::_, testing::_, testing::_))
+      .WillByDefault([](grpc::ClientContext*, const std::string&,
+                        const mini_fs::GrantLeaseRequest&,
+                        mini_fs::GrantLeaseReply* reply) {
+        reply->set_success(true);
+        return grpc::Status::OK;
+      });
+
+  auto* mock_ptr = mock_comm_reboot.get();
+
+  EXPECT_CALL(*mock_ptr,
+              CloneChunk(testing::_, testing::_, testing::_, testing::_))
+      .Times(0);
+
+  master_ = std::make_unique<mini_fs::Master>(
+      test_log_path_, std::move(mock_comm_reboot), false,
+      mini_fs::constants::master::TRASH_TTL_SECONDS,
+      mini_fs::constants::master::LEASE_TTL_SECONDS,
+      [this]() { return GetFakeNow(); });
+
+  RegisterFakeChunkServers(3);
+
+  {
+    ::grpc::ServerContext ctx;
+
+    mini_fs::GetChunkLocationRequest req;
+    req.set_filename(src_file);
+    req.set_chunk_index(0);
+
+    mini_fs::GetChunkLocationReply rep;
+
+    ASSERT_TRUE(master_->GetChunkLocation(&ctx, &req, &rep).ok());
+    ASSERT_EQ(rep.chunk_handle(), src_handle);
+  }
+
+  {
+    ::grpc::ServerContext ctx;
+
+    mini_fs::GetChunkLocationRequest req;
+    req.set_filename(target_file);
+    req.set_chunk_index(0);
+
+    mini_fs::GetChunkLocationReply rep;
+
+    ASSERT_TRUE(master_->GetChunkLocation(&ctx, &req, &rep).ok());
+    ASSERT_EQ(rep.chunk_handle(), target_handle_new);
+  }
+}
+
 }  // namespace mini_fs

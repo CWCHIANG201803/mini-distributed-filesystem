@@ -23,32 +23,75 @@ Master::Master(std::unique_ptr<IWALManager> wal_manager,
   root_ = std::make_unique<MetadataNode>();
   root_->type = NodeType::DIRECTORY;
 
-  // the wal manager replays log
   {
     std::vector<mini_fs::WALRecord> records = wal_manager_->ReplayLogs();
     int count = 0;
     for (const mini_fs::WALRecord& record : records) {
-      if (record.action() == mini_fs::WALRecord::ACTION_CREATE_FILE) {
-        if (record.file_name().empty()) continue;
+      switch (record.action()) {
+        case mini_fs::WALRecord::ACTION_CREATE_FILE: {
+          if (record.file_name().empty()) continue;
 
-        MetadataNode* node = namespace_manager_.FindNode(record.file_name());
-        if (!node) {
-          node =
-              namespace_manager_.CreateNode(record.file_name(), NodeType::FILE);
+          MetadataNode* node = namespace_manager_.FindNode(record.file_name());
+          if (!node) {
+            node = namespace_manager_.CreateNode(record.file_name(),
+                                                 NodeType::FILE);
+          }
+          if (!node) continue;
+
+          if (record.chunk_handle().empty()) continue;
+          node->chunk_handles.push_back(record.chunk_handle());
+
+          std::vector<std::string> replicas;
+          for (int i = 0; i < record.replica_locations_size(); ++i) {
+            replicas.push_back(record.replica_locations(i));
+          }
+          chunk_manager_.RestoreChunk(record.chunk_handle(), replicas);
+
+          count++;
+          break;
         }
-        if (!node) continue;
+        case mini_fs::WALRecord::ACTION_CREATE_SNAPSHOT: {
+          std::vector<std::string> copied_chunks;
+          bool success = namespace_manager_.CreateSnapshot(
+              record.file_name(), record.target_path(), copied_chunks);
+          if (!success || copied_chunks.empty()) continue;
 
-        if (record.chunk_handle().empty()) continue;
-        node->chunk_handles.push_back(record.chunk_handle());
+          chunk_manager_.IncrementRefCount(copied_chunks);
+          chunk_manager_.MarkSnapshotPending(copied_chunks);
 
-        std::vector<std::string> replicas;
-        for (int i = 0; i < record.replica_locations_size(); ++i) {
-          replicas.push_back(record.replica_locations(i));
+          break;
         }
-        chunk_manager_.RestoreChunk(record.chunk_handle(), replicas);
+        case mini_fs::WALRecord::ACTION_UPDATE_CHUNK_HANDLE: {
+          MetadataNode* node = namespace_manager_.FindNode(record.file_name());
+          if (!node || record.chunk_handle().empty() ||
+              record.chunk_index() < 0 ||
+              static_cast<size_t>(record.chunk_index()) >=
+                  node->chunk_handles.size()) {
+            continue;
+          }
 
-        count++;
-      }
+          std::string old_handle = node->chunk_handles[record.chunk_index()];
+
+          {
+            std::vector<std::string> replicas;
+            for (int i = 0; i < record.replica_locations_size(); ++i) {
+              replicas.push_back(record.replica_locations(i));
+            }
+            chunk_manager_.RestoreChunk(record.chunk_handle(), replicas);
+          }
+
+          if (!namespace_manager_.UpdateChunkHandle(record.file_name(),
+                                                    record.chunk_index(),
+                                                    record.chunk_handle())) {
+            continue;
+          }
+          chunk_manager_.DecrementRefCount({old_handle});
+          break;
+        }
+        default:
+          break;
+      };
+      count++;
     }
 
     LOG_INFO("[Master] Successfully recovered " << count
@@ -65,6 +108,8 @@ Master::Master(std::unique_ptr<IWALManager> wal_manager,
     LOG_INFO("[Master] Background sweeper thread started.");
   }
 }
+
+// void mini_fs::Master::RecoverByWALRecords()  // the wal manager replays log
 
 mini_fs::Master::Master(const std::string& wal_path,
                         std::unique_ptr<MasterChunkServerCommunicator> cs_comm,
@@ -427,6 +472,27 @@ void Master::SweepOnce() {
       // Double-Check：只有第一個醒來、且發現節點仍指向舊 handle
       // 的執行緒負責更新狀態
       if (node->chunk_handles[request->chunk_index()] == chunk_handle) {
+        std::optional<std::vector<std::string>> replicas_opt =
+            chunk_manager_.GetReplicas(new_handle);
+
+        if (!replicas_opt.has_value()) {
+          return ::grpc::Status(::grpc::StatusCode::INTERNAL, "No replicas");
+        }
+
+        mini_fs::WALRecord record;
+        record.set_action(mini_fs::WALRecord::ACTION_UPDATE_CHUNK_HANDLE);
+        record.set_file_name(file_name);
+        record.set_chunk_index(request->chunk_index());
+        record.set_chunk_handle(new_handle);
+        for (size_t i = 0; i < replicas_opt.value().size(); ++i)
+          record.add_replica_locations(replicas_opt.value().at(i));
+        record.set_timestamp(mini_fs::utils::GetCurrentEpochSeconds());
+
+        if (!wal_manager_->AppendLog(record)) {
+          return ::grpc::Status(::grpc::StatusCode::INTERNAL,
+                                "record writing is not successful");
+        }
+
         namespace_manager_.UpdateChunkHandle(file_name, request->chunk_index(),
                                              new_handle);
         chunk_manager_.DecrementRefCount({chunk_handle});
