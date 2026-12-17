@@ -19,6 +19,34 @@
 
 namespace mini_fs {
 namespace fs = std::filesystem;
+
+struct CloneChunkCapture {
+  std::mutex mtx;
+  std::string new_handle;
+  std::unordered_set<std::string> called_targets;
+  bool signaled = false;
+  std::promise<void> all_dispatched_promise;
+  std::future<void> all_dispatched_future = all_dispatched_promise.get_future();
+
+  // 等待所有副本都收到 CloneChunk RPC，並回傳配發到的 new_handle
+  std::string WaitForDispatchedHandle(
+      std::chrono::seconds timeout = std::chrono::seconds(2)) {
+    EXPECT_EQ(all_dispatched_future.wait_for(timeout),
+              std::future_status::ready);
+    if (all_dispatched_future.wait_for(std::chrono::seconds(0)) ==
+        std::future_status::ready) {
+      all_dispatched_future.get();
+    }
+    std::lock_guard<std::mutex> lock(mtx);
+    return new_handle;
+  }
+};
+
+struct LocationCallResult {
+  ::grpc::Status status;
+  mini_fs::GetChunkLocationReply reply;
+};
+
 class MasterIntegrationTest : public ::testing::Test {
  protected:
   std::mutex time_mtx_;
@@ -112,10 +140,14 @@ class MasterIntegrationTest : public ::testing::Test {
   void GetChunkLocationOrFail(
       const std::string& file, int chunk_index = 0,
       mini_fs::GetChunkLocationReply* out_reply = nullptr);
+  std::future<LocationCallResult> GetChunkLocationAsync(const std::string& file,
+                                                        int chunk_index = 0);
   void ReportCloneCompleteOrFail(const std::string& cs_id,
                                  const std::string& new_handle,
                                  bool success = true);
   void RebootMaster(bool reregister_servers = true);
+  std::shared_ptr<CloneChunkCapture> ExpectCloneChunkFanOut(
+      const std::string& expected_old_handle, size_t expected_replicas);
 };  // namespace std::filesystem
 
 void MasterIntegrationTest::CreateSnapshotOrFail(const std::string& src,
@@ -155,6 +187,19 @@ void MasterIntegrationTest::GetChunkLocationOrFail(
   ASSERT_FALSE(target->primary_location().empty());
 }
 
+std::future<LocationCallResult> MasterIntegrationTest::GetChunkLocationAsync(
+    const std::string& file, int chunk_index) {
+  return std::async(std::launch::async, [this, file, chunk_index]() {
+    LocationCallResult res;
+    ::grpc::ServerContext ctx;
+    mini_fs::GetChunkLocationRequest req;
+    req.set_filename(file);
+    req.set_chunk_index(chunk_index);
+    res.status = master_->GetChunkLocation(&ctx, &req, &res.reply);
+    return res;
+  });
+}
+
 void MasterIntegrationTest::ReportCloneCompleteOrFail(
     const std::string& cs_id, const std::string& new_handle, bool success) {
   ::grpc::ServerContext rep_ctx;
@@ -191,6 +236,37 @@ void MasterIntegrationTest::RebootMaster(bool reregister_servers) {
   if (reregister_servers) {
     RegisterFakeChunkServers(3);
   }
+}
+
+std::shared_ptr<CloneChunkCapture>
+MasterIntegrationTest::ExpectCloneChunkFanOut(
+    const std::string& expected_old_handle, size_t expected_replicas = 3) {
+  auto capture = std::make_shared<CloneChunkCapture>();
+  EXPECT_CALL(*mock_comm_,
+              CloneChunk(testing::_, testing::_, testing::_, testing::_))
+      .Times(expected_replicas)
+      .WillRepeatedly([capture, expected_old_handle, expected_replicas](
+                          grpc::ClientContext*, const std::string& target_ip,
+                          const mini_fs::CloneChunkRequest& req,
+                          mini_fs::CloneChunkReply* reply) {
+        EXPECT_EQ(req.original_chunk_handle(), expected_old_handle);
+        reply->set_success(true);
+
+        std::lock_guard<std::mutex> lock(capture->mtx);
+        if (capture->new_handle.empty()) {
+          capture->new_handle = req.new_chunk_handle();
+        } else {
+          EXPECT_EQ(capture->new_handle, req.new_chunk_handle());
+        }
+        capture->called_targets.insert(target_ip);
+        if (!capture->signaled &&
+            capture->called_targets.size() == expected_replicas) {
+          capture->signaled = true;
+          capture->all_dispatched_promise.set_value();
+        }
+        return grpc::Status::OK;
+      });
+  return capture;
 }
 
 TEST_F(MasterIntegrationTest, CrashAndRecoverSuccessfully) {
@@ -520,46 +596,14 @@ TEST_F(MasterIntegrationTest, WalReplayPersistsCoWHandleSwitch) {
 
   CreateSnapshotOrFail(src_file, target_file);
 
-  std::mutex mock_mtx;
-  std::string target_handle_new;
-  std::unordered_set<std::string> called_targets;
-  std::promise<void> clone_rpc_promise;
-  auto clone_rpc_future = clone_rpc_promise.get_future();
+  // 1. 取代原本 25 行的 mutex / promise / EXPECT_CALL 樣板
+  auto clone_capture = ExpectCloneChunkFanOut(src_handle, expected_ips.size());
 
-  EXPECT_CALL(*mock_comm_,
-              CloneChunk(testing::_, testing::_, testing::_, testing::_))
-      .Times(expected_ips.size())
-      .WillRepeatedly([&](grpc::ClientContext*, const std::string& target_ip,
-                          const mini_fs::CloneChunkRequest& req,
-                          mini_fs::CloneChunkReply* reply) {
-        EXPECT_EQ(req.original_chunk_handle(), src_handle);
-        reply->set_success(true);
+  // 2. 取代原本手動建立 ServerContext / Request / Reply 的 std::async
+  auto cow_future = GetChunkLocationAsync(target_file);
 
-        std::lock_guard<std::mutex> lock(mock_mtx);
-        if (target_handle_new.empty()) {
-          target_handle_new = req.new_chunk_handle();
-        } else {
-          EXPECT_EQ(target_handle_new, req.new_chunk_handle());
-        }
-        called_targets.insert(target_ip);
-        if (called_targets.size() == expected_ips.size()) {
-          clone_rpc_promise.set_value();
-        }
-        return grpc::Status::OK;
-      });
-
-  // 1. 背景發起 GetChunkLocation(target_file) 來觸發 CoW（會阻塞直到 3
-  // 台回報完成）
-  mini_fs::GetChunkLocationReply target_rep;
-  auto cow_call_future = std::async(std::launch::async, [&]() {
-    ::grpc::ServerContext loc_ctx;
-    mini_fs::GetChunkLocationRequest loc_req;
-    loc_req.set_filename(target_file);
-    loc_req.set_chunk_index(0);
-    return master_->GetChunkLocation(&loc_ctx, &loc_req, &target_rep);
-  });
-
-  EXPECT_EQ(cow_call_future.wait_for(std::chrono::milliseconds(50)),
+  // 驗證舊 Lease 尚未過期前，CoW 請求確實處於阻塞狀態
+  EXPECT_EQ(cow_future.wait_for(std::chrono::milliseconds(50)),
             std::future_status::timeout);
 
   FastForwardTime(
@@ -567,10 +611,9 @@ TEST_F(MasterIntegrationTest, WalReplayPersistsCoWHandleSwitch) {
   RegisterFakeChunkServers(3);
   TriggerSweepOnce();
 
-  ASSERT_EQ(clone_rpc_future.wait_for(std::chrono::seconds(2)),
-            std::future_status::ready);
-  clone_rpc_future.get();
-
+  // 3. 等待 3 台 Replica 都收到 CloneChunk RPC，並直接拿回新配發的 handle
+  const std::string target_handle_new =
+      clone_capture->WaitForDispatchedHandle();
   ASSERT_FALSE(target_handle_new.empty());
   EXPECT_NE(src_handle, target_handle_new);
 
@@ -579,10 +622,12 @@ TEST_F(MasterIntegrationTest, WalReplayPersistsCoWHandleSwitch) {
     ReportCloneCompleteOrFail(ip, target_handle_new, true);
   }
 
-  ASSERT_EQ(cow_call_future.wait_for(std::chrono::seconds(2)),
+  ASSERT_EQ(cow_future.wait_for(std::chrono::seconds(2)),
             std::future_status::ready);
-  ASSERT_TRUE(cow_call_future.get().ok());
-  EXPECT_EQ(target_rep.chunk_handle(), target_handle_new);
+
+  const LocationCallResult cow_res = cow_future.get();
+  ASSERT_TRUE(cow_res.status.ok()) << cow_res.status.error_message();
+  EXPECT_EQ(cow_res.reply.chunk_handle(), target_handle_new);
 
   RebootMaster();
   EXPECT_CALL(*mock_comm_,
