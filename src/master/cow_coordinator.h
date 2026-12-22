@@ -41,8 +41,7 @@ class CoWCoordinator {
 
  private:
   // 協程本體：負責等待 Lease 過期並啟動 Clone
-  Task CoWProcessCoroutine(std::string old_handle,
-                           std::shared_ptr<std::promise<std::string>> promise);
+  Task CoWProcessCoroutine(std::string old_handle);
 
   // 非同步發送 RPC，避免阻塞 Timer 執行緒
   void SendCloneRpcAsync(std::string old_handle, std::string new_handle,
@@ -60,8 +59,8 @@ class CoWCoordinator {
   ChunkManager* chunk_manager_;
   MasterChunkServerCommunicator* cs_comm_;
   CoroutineTimerQueue* timer_queue_;
-  std::function<TimePoint()> time_provider_;
   ThreadPool& thread_pool_;
+  std::function<TimePoint()> time_provider_;
 };
 
 }  // namespace mini_fs

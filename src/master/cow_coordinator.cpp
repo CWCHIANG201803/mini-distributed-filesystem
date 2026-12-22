@@ -38,7 +38,7 @@ std::shared_future<std::string> CoWCoordinator::WaitForClone(
   }
 
   // 3. 啟動非同步協程 (Fire and Forget)
-  CoWProcessCoroutine(old_handle, promise);
+  CoWProcessCoroutine(old_handle);
   return future;
 }
 
@@ -52,14 +52,13 @@ void CoWCoordinator::FailBeforeDispatch(const std::string& old_handle) {
       active_clones_.erase(it);
     }
   }
+  // call set_value after mutex is released to prevent potential deadlock
   if (promise_to_resolve) {
     promise_to_resolve->set_value("");
   }
 }
 
-Task CoWCoordinator::CoWProcessCoroutine(
-    std::string old_handle,
-    std::shared_ptr<std::promise<std::string>> promise) {
+Task CoWCoordinator::CoWProcessCoroutine(std::string old_handle) {
   // 狀態 1: PENDING_LEASE (等待租約過期)
   auto lease_opt = chunk_manager_->GetLease(old_handle);
   if (lease_opt.has_value() && time_provider_() < lease_opt->expiration_time) {
@@ -143,6 +142,7 @@ void CoWCoordinator::OnReportCloneComplete(const std::string& new_handle,
   std::shared_ptr<std::promise<std::string>> promise_to_resolve;
   std::string result_handle;
   std::string old_handle;
+  bool should_reclaim_new_handle = false;
 
   {
     std::lock_guard<std::mutex> lock(mtx_);
@@ -165,6 +165,10 @@ void CoWCoordinator::OnReportCloneComplete(const std::string& new_handle,
                                             << ". Aborting CoW.");
       promise_to_resolve = ctx.promise;
       result_handle = "";
+
+      should_reclaim_new_handle = true;
+      // to prevent calling promise.set_value() repeatedly as multiple chunk
+      // servers report fail.
       clone_task_map_.erase(it);
       active_clones_.erase(active_it);
     } else {
@@ -191,7 +195,13 @@ void CoWCoordinator::OnReportCloneComplete(const std::string& new_handle,
     }
   }
 
+  // make operation outside of the lock
+  if (should_reclaim_new_handle) {
+    chunk_manager_->DecrementRefCount({new_handle});
+  }
+
   // 狀態 3: COMPLETED (喚醒所有卡在 GetChunkLocation 的 Client)
+  // call set_value after mutex is released to prevent potential deadlock
   if (promise_to_resolve) {
     promise_to_resolve->set_value(result_handle);
   }
