@@ -453,7 +453,8 @@ void Master::SweepOnce() {
       LOG_INFO("[Master] Intercepted write intent for SnapshotPending chunk: "
                << chunk_handle);
 
-      auto future = cow_coordinator_->WaitForClone(chunk_handle);
+      auto future = cow_coordinator_->WaitForClone(
+          file_name, request->chunk_index(), chunk_handle);
       lock.unlock();
       std::string new_handle = future.get();
       lock.lock();
@@ -496,7 +497,6 @@ void Master::SweepOnce() {
         namespace_manager_.UpdateChunkHandle(file_name, request->chunk_index(),
                                              new_handle);
         chunk_manager_.DecrementRefCount({chunk_handle});
-        chunk_manager_.ClearSnapshotPending(chunk_handle);
       }
       chunk_handle = node->chunk_handles[request->chunk_index()];
     }

@@ -18,7 +18,9 @@ CoWCoordinator::CoWCoordinator(ChunkManager* chunk_manager,
       time_provider_(std::move(time_provider)) {}
 
 std::shared_future<std::string> CoWCoordinator::WaitForClone(
+    const std::string& filename, int32_t chunk_index,
     const std::string& old_handle) {
+  CloneKey clone_key{filename, chunk_index};
   std::shared_ptr<std::promise<std::string>> promise;
   std::shared_future<std::string> future;
   {
@@ -26,7 +28,8 @@ std::shared_future<std::string> CoWCoordinator::WaitForClone(
 
     // 1. 防禦併發：如果已經有其他 Client 觸發了這個 Chunk 的
     // CoW，直接回傳共用的 Future
-    auto it = active_clones_.find(old_handle);
+
+    auto it = active_clones_.find(clone_key);
     if (it != active_clones_.end()) {
       return it->second.future;
     }
@@ -34,19 +37,19 @@ std::shared_future<std::string> CoWCoordinator::WaitForClone(
     // 2. 首次觸發，建立 Promise/Future 組合
     promise = std::make_shared<std::promise<std::string>>();
     future = promise->get_future();
-    active_clones_[old_handle] = CloneContext{promise, future, {}, {}};
+    active_clones_[clone_key] = CloneContext{promise, future, {}, {}};
   }
 
   // 3. 啟動非同步協程 (Fire and Forget)
-  CoWProcessCoroutine(old_handle);
+  CoWProcessCoroutine(std::move(clone_key), old_handle);
   return future;
 }
 
-void CoWCoordinator::FailBeforeDispatch(const std::string& old_handle) {
+void CoWCoordinator::FailBeforeDispatch(const CloneKey& clone_key) {
   std::shared_ptr<std::promise<std::string>> promise_to_resolve;
   {
     std::lock_guard<std::mutex> lock(mtx_);
-    auto it = active_clones_.find(old_handle);
+    auto it = active_clones_.find(clone_key);
     if (it != active_clones_.end()) {
       promise_to_resolve = it->second.promise;
       active_clones_.erase(it);
@@ -58,7 +61,12 @@ void CoWCoordinator::FailBeforeDispatch(const std::string& old_handle) {
   }
 }
 
-Task CoWCoordinator::CoWProcessCoroutine(std::string old_handle) {
+// why do we need to pass old_handle?
+// 1. confirm the lease of old handle
+// 2. get the list of replicas --> allocate new chunk
+// 3. essential item in the CloneChunk
+// old_handle --> list of replicates --> new_handle
+Task CoWCoordinator::CoWProcessCoroutine(CloneKey key, std::string old_handle) {
   // 狀態 1: PENDING_LEASE (等待租約過期)
   auto lease_opt = chunk_manager_->GetLease(old_handle);
   if (lease_opt.has_value() && time_provider_() < lease_opt->expiration_time) {
@@ -72,7 +80,7 @@ Task CoWCoordinator::CoWProcessCoroutine(std::string old_handle) {
   auto replicas_opt = chunk_manager_->GetReplicas(old_handle);
   if (!replicas_opt.has_value() || replicas_opt->empty()) {
     LOG_ERROR("[CoWCoordinator] No replicas found for " << old_handle);
-    FailBeforeDispatch(old_handle);
+    FailBeforeDispatch(key);
     co_return;
   }
 
@@ -82,7 +90,7 @@ Task CoWCoordinator::CoWProcessCoroutine(std::string old_handle) {
   std::string new_handle = chunk_manager_->AllocateNewChunk(replicas);
   if (new_handle.empty()) {
     LOG_ERROR("[CoWCoordinator] Failed to allocate new chunk for CoW.");
-    FailBeforeDispatch(old_handle);
+    FailBeforeDispatch(key);
     co_return;
   }
 
@@ -91,12 +99,12 @@ Task CoWCoordinator::CoWProcessCoroutine(std::string old_handle) {
 
   {
     std::lock_guard<std::mutex> lock(mtx_);
-    auto it = active_clones_.find(old_handle);
+    auto it = active_clones_.find(key);
     if (it == active_clones_.end()) {
       co_return;
     }
     it->second.expected_replicas = target_replicas;
-    clone_task_map_[new_handle] = old_handle;
+    clone_task_map_[new_handle] = key;
   }
 
   LOG_INFO("[CoWCoordinator] Allocated new chunk "
@@ -141,7 +149,6 @@ void CoWCoordinator::OnReportCloneComplete(const std::string& new_handle,
                                            bool success) {
   std::shared_ptr<std::promise<std::string>> promise_to_resolve;
   std::string result_handle;
-  std::string old_handle;
   bool should_reclaim_new_handle = false;
 
   {
@@ -151,8 +158,8 @@ void CoWCoordinator::OnReportCloneComplete(const std::string& new_handle,
       return;  // 可能已處理過或無效
     }
 
-    old_handle = it->second;
-    auto active_it = active_clones_.find(old_handle);
+    const CloneKey& clone_key = it->second;
+    auto active_it = active_clones_.find(clone_key);
     if (active_it == active_clones_.end()) {
       clone_task_map_.erase(it);
       return;

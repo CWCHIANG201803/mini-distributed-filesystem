@@ -571,4 +571,192 @@ TEST_F(MasterIntegrationTest, WalReplayPersistsCoWHandleSwitch) {
     EXPECT_EQ(rep.chunk_handle(), target_handle_new);
   }
 }
+
+TEST_F(MasterIntegrationTest,
+       ConcurrentWritesToSharedSnapshotAllocateDistinctHandles) {
+  const std::string original = "/docs/original.txt";
+  const std::string snap = "/docs/snap1.txt";
+
+  const std::vector<std::string> expected_ips = {
+      "192.168.0.101:50051", "192.168.0.102:50051", "192.168.0.103:50051"};
+
+  RegisterFakeChunkServers(3);
+  CreateFakeFile(original);
+
+  mini_fs::GetChunkLocationReply rep;
+  GetChunkLocationOrFail(original, 0, &rep);
+
+  std::string old_handle = rep.chunk_handle();
+
+  CreateSnapshotOrFail(original, snap);
+
+  {
+    // 直接透過 Master 的公開 API 取得 Lease 狀態
+    auto lease_info = master_->GetLeaseState(old_handle);
+
+    ASSERT_TRUE(lease_info.has_value());
+    ASSERT_GT(lease_info.value().expiration_time, GetFakeNow());
+  }
+
+  std::unordered_map<std::string, std::unordered_set<std::string>>
+      dispatched_by_handle;
+  std::mutex mtx;
+  std::promise<void> all_dispatched_promise;
+  std::future<void> all_dispatched_future = all_dispatched_promise.get_future();
+
+  int total_calls = 0;
+  EXPECT_CALL(*mock_comm_,
+              CloneChunk(testing::_, testing::_, testing::_, testing::_))
+      .Times(6)
+      .WillRepeatedly([&](grpc::ClientContext*, const std::string& target_ip,
+                          const mini_fs::CloneChunkRequest& req,
+                          mini_fs::CloneChunkReply* reply) {
+        EXPECT_EQ(req.original_chunk_handle(), old_handle);
+        reply->set_success(true);
+        {
+          std::lock_guard<std::mutex> lock(mtx);
+          dispatched_by_handle[req.new_chunk_handle()].insert(target_ip);
+          total_calls++;
+          if (total_calls == 6) {
+            all_dispatched_promise.set_value();
+          }
+        }
+        return grpc::Status::OK;
+      });
+
+  auto future_original = GetChunkLocationAsync(original);
+  auto future_snap = GetChunkLocationAsync(snap);
+
+  EXPECT_EQ(future_original.wait_for(std::chrono::milliseconds(50)),
+            std::future_status::timeout);
+  EXPECT_EQ(future_snap.wait_for(std::chrono::milliseconds(50)),
+            std::future_status::timeout);
+
+  FastForwardTime(
+      std::chrono::seconds(mini_fs::constants::master::LEASE_TTL_SECONDS + 1));
+  RegisterFakeChunkServers(3);
+  TriggerSweepOnce();
+
+  ASSERT_EQ(all_dispatched_future.wait_for(std::chrono::seconds(2)),
+            std::future_status::ready);
+  all_dispatched_future.get();
+
+  ASSERT_EQ(dispatched_by_handle.size(), 2);
+  for (auto it = dispatched_by_handle.begin(); it != dispatched_by_handle.end();
+       ++it) {
+    ASSERT_NE(it->first, old_handle);
+    ASSERT_EQ(it->second.size(), 3);
+  }
+
+  for (const auto& [chunk_handle, chunk_server_ids] : dispatched_by_handle) {
+    for (const auto& chunk_server_id : chunk_server_ids)
+      ReportCloneCompleteOrFail(chunk_server_id, chunk_handle);
+  }
+
+  ASSERT_EQ(future_original.wait_for(std::chrono::seconds(2)),
+            std::future_status::ready);
+  LocationCallResult res_original = future_original.get();
+
+  ASSERT_EQ(future_snap.wait_for(std::chrono::seconds(2)),
+            std::future_status::ready);
+  LocationCallResult res_snap = future_snap.get();
+
+  ASSERT_TRUE(res_original.status.ok());
+  ASSERT_TRUE(res_snap.status.ok());
+
+  ASSERT_NE(res_original.reply.chunk_handle(), res_snap.reply.chunk_handle());
+  EXPECT_NE(res_original.reply.chunk_handle(), old_handle);
+  EXPECT_NE(res_snap.reply.chunk_handle(), old_handle);
+}
+
+TEST_F(MasterIntegrationTest,
+       ThreeWaySnapshotPreservesPendingUntilLastSharedFile) {
+  const std::vector<std::string> expected_ips = {
+      "192.168.0.101:50051", "192.168.0.102:50051", "192.168.0.103:50051"};
+  RegisterFakeChunkServers(3);
+
+  const std::string original = "/docs/original.txt";
+  const std::string snap1 = "/docs/snap1.txt";
+  const std::string snap2 = "/docs/snap2.txt";
+
+  CreateFakeFile(original);
+
+  mini_fs::GetChunkLocationReply rep;
+  GetChunkLocationOrFail(original, 0, &rep);
+
+  std::string old_handle = rep.chunk_handle();
+
+  CreateSnapshotOrFail(original, snap1);
+  CreateSnapshotOrFail(original, snap2);
+
+  FastForwardTime(
+      std::chrono::seconds(mini_fs::constants::master::LEASE_TTL_SECONDS + 1));
+  {
+    // 直接透過 Master 的公開 API 取得 Lease 狀態
+    auto lease_info = master_->GetLeaseState(old_handle);
+
+    ASSERT_TRUE(lease_info.has_value());
+    ASSERT_LT(lease_info.value().expiration_time, GetFakeNow());
+  }
+
+  RegisterFakeChunkServers(3);
+
+  std::string snap1_handle = "";
+  {
+    auto clone_capture = ExpectCloneChunkFanOut(old_handle, 3);
+    auto future_snap1 = GetChunkLocationAsync(snap1);
+
+    snap1_handle = clone_capture->WaitForDispatchedHandle();
+
+    for (const auto& ip : expected_ips) {
+      ReportCloneCompleteOrFail(ip, snap1_handle);
+    }
+
+    ASSERT_EQ(future_snap1.wait_for(std::chrono::seconds(2)),
+              std::future_status::ready);
+    auto res_snap1 = future_snap1.get();
+    ASSERT_TRUE(res_snap1.status.ok());
+
+    mini_fs::GetChunkLocationReply snap1_rep;
+    GetChunkLocationOrFail(snap1, 0, &snap1_rep);
+    EXPECT_EQ(snap1_rep.chunk_handle(), snap1_handle);
+  }
+
+  testing::Mock::VerifyAndClearExpectations(mock_comm_);
+
+  std::string snap2_handle = "";
+  {
+    auto clone_capture = ExpectCloneChunkFanOut(old_handle, 3);
+    auto future_snap2 = GetChunkLocationAsync(snap2);
+
+    snap2_handle = clone_capture->WaitForDispatchedHandle();
+
+    for (const auto& ip : expected_ips) {
+      ReportCloneCompleteOrFail(ip, snap2_handle);
+    }
+
+    ASSERT_EQ(future_snap2.wait_for(std::chrono::seconds(2)),
+              std::future_status::ready);
+    auto res_snap2 = future_snap2.get();
+    ASSERT_TRUE(res_snap2.status.ok());
+
+    mini_fs::GetChunkLocationReply snap2_rep;
+    GetChunkLocationOrFail(snap2, 0, &snap2_rep);
+    EXPECT_EQ(snap2_rep.chunk_handle(), snap2_handle);
+  }
+  testing::Mock::VerifyAndClearExpectations(mock_comm_);
+
+  EXPECT_CALL(*mock_comm_,
+              CloneChunk(testing::_, testing::_, testing::_, testing::_))
+      .Times(0);
+
+  mini_fs::GetChunkLocationReply orig_rep;
+  GetChunkLocationOrFail(original, 0, &orig_rep);
+  EXPECT_EQ(orig_rep.chunk_handle(), old_handle);
+
+  ASSERT_NE(old_handle, snap1_handle);
+  ASSERT_NE(old_handle, snap2_handle);
+  ASSERT_NE(snap1_handle, snap2_handle);
+}
+
 }  // namespace mini_fs
