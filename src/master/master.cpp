@@ -196,34 +196,34 @@ void Master::SweepOnce() {
 ::grpc::Status Master::SendHeartbeat(::grpc::ServerContext* context,
                                      const ::mini_fs::HeartbeatRequest* request,
                                      ::mini_fs::HeartbeatReply* response) {
-  std::string server_id = request->chunkserver_id();
-  LOG_INFO("Get chunk server :" << server_id);
+  std::string chunk_server_ip = request->chunkserver_id();
+  LOG_INFO("Get chunk server :" << chunk_server_ip);
   // the request comes from the chunk server
   {
     std::unique_lock<std::shared_mutex> lock(mtx_);
-    chunk_server_info_[server_id].last_heartbeat = time_provider_();
-    chunk_server_info_[server_id].state = ServerState::ALIVE;
-    chunk_server_info_[server_id].total_space = request->total_space();
-    chunk_server_info_[server_id].used_space = request->used_space();
+    chunk_server_info_[chunk_server_ip].last_heartbeat = time_provider_();
+    chunk_server_info_[chunk_server_ip].state = ServerState::ALIVE;
+    chunk_server_info_[chunk_server_ip].total_space = request->total_space();
+    chunk_server_info_[chunk_server_ip].used_space = request->used_space();
   }
 
-  LOG_INFO("Received heartbeat from " << server_id);
+  LOG_INFO("Received heartbeat from " << chunk_server_ip);
 
-  for (const auto& target_chunk : chunk_manager_.PopOrphanChunks(
+  for (const auto& target_chunk_handle : chunk_manager_.PopOrphanChunks(
            mini_fs::constants::master::MAX_PIGGYBACK_SIZE)) {
-    response->add_orphan_chunks(target_chunk);
+    response->add_orphan_chunks(target_chunk_handle);
   }
 
   // lease extension
-  for (auto chunk : request->request_lease_extensions()) {
-    std::optional<LeaseInfo> lease_info = chunk_manager_.GetLease(chunk);
+  for (auto chunk_handle : request->request_lease_extensions()) {
+    std::optional<LeaseInfo> lease_info = chunk_manager_.GetLease(chunk_handle);
     if (!lease_info.has_value()) {
       continue;
     }
 
-    if (chunk_manager_.IsSnapshotPending(chunk)) {
-      LOG_INFO(
-          "Intercepted lease extension for SnapshotPending chunk: " << chunk);
+    if (chunk_manager_.IsSnapshotPending(chunk_handle)) {
+      LOG_INFO("Intercepted lease extension for SnapshotPending chunk: "
+               << chunk_handle);
       continue;
     }
 
@@ -236,8 +236,8 @@ void Master::SweepOnce() {
     lease_info.value().expiration_time =
         time_provider_() + std::chrono::seconds(lease_ttl_seconds_);
 
-    chunk_manager_.UpdateLease(chunk, lease_info.value());
-    response->add_granted_lease_extensions(chunk);
+    chunk_manager_.UpdateLease(chunk_handle, lease_info.value());
+    response->add_granted_lease_extensions(chunk_handle);
   }
 
   response->set_success(true);
@@ -334,8 +334,9 @@ void Master::SweepOnce() {
   std::vector<std::string> alive_servers;
   {
     std::unique_lock<std::shared_mutex> lock(mtx_);
-    for (auto& [id, serverInfo] : chunk_server_info_) {
-      if (serverInfo.state == ServerState::ALIVE) alive_servers.push_back(id);
+    for (auto& [chunk_server_ip, serverInfo] : chunk_server_info_) {
+      if (serverInfo.state == ServerState::ALIVE)
+        alive_servers.push_back(chunk_server_ip);
     }
   }
 
@@ -456,10 +457,10 @@ void Master::SweepOnce() {
       auto future = cow_coordinator_->WaitForClone(
           file_name, request->chunk_index(), chunk_handle);
       lock.unlock();
-      std::string new_handle = future.get();
+      std::string new_chunk_handle = future.get();
       lock.lock();
 
-      if (new_handle.empty()) {
+      if (new_chunk_handle.empty()) {
         return ::grpc::Status(::grpc::StatusCode::INTERNAL,
                               "CoW Clone process failed");
       }
@@ -474,7 +475,7 @@ void Master::SweepOnce() {
       // 的執行緒負責更新狀態
       if (node->chunk_handles[request->chunk_index()] == chunk_handle) {
         std::optional<std::vector<std::string>> replicas_opt =
-            chunk_manager_.GetReplicas(new_handle);
+            chunk_manager_.GetReplicas(new_chunk_handle);
 
         if (!replicas_opt.has_value()) {
           return ::grpc::Status(::grpc::StatusCode::INTERNAL, "No replicas");
@@ -484,7 +485,7 @@ void Master::SweepOnce() {
         record.set_action(mini_fs::WALRecord::ACTION_UPDATE_CHUNK_HANDLE);
         record.set_file_name(file_name);
         record.set_chunk_index(request->chunk_index());
-        record.set_chunk_handle(new_handle);
+        record.set_chunk_handle(new_chunk_handle);
         for (size_t i = 0; i < replicas_opt.value().size(); ++i)
           record.add_replica_locations(replicas_opt.value().at(i));
         record.set_timestamp(mini_fs::utils::GetCurrentEpochSeconds());
@@ -495,7 +496,7 @@ void Master::SweepOnce() {
         }
 
         namespace_manager_.UpdateChunkHandle(file_name, request->chunk_index(),
-                                             new_handle);
+                                             new_chunk_handle);
         chunk_manager_.DecrementRefCount({chunk_handle});
       }
       chunk_handle = node->chunk_handles[request->chunk_index()];
@@ -516,13 +517,14 @@ void Master::SweepOnce() {
     }
 
     std::vector<std::string> alive_servers;
+    // the chunk_replicas = the address of chunk servers holding the replica of
+    // servers
     const auto& chunk_replicas = chunk_manager_.GetReplicas(chunk_handle);
-
     if (chunk_replicas.has_value()) {
-      for (const std::string& location : chunk_replicas.value()) {
-        if (chunk_server_info_.count(location) &&
-            chunk_server_info_[location].state == ServerState::ALIVE) {
-          alive_servers.push_back(location);
+      for (const std::string& chunk_server_ip : chunk_replicas.value()) {
+        if (chunk_server_info_.count(chunk_server_ip) &&
+            chunk_server_info_[chunk_server_ip].state == ServerState::ALIVE) {
+          alive_servers.push_back(chunk_server_ip);
         }
       }
     }

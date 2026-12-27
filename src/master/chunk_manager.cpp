@@ -38,9 +38,10 @@ std::optional<std::vector<std::string>> ChunkManager::GetReplicas(
   return it->second;
 }
 
-void ChunkManager::DecrementRefCount(const std::vector<std::string>& handles) {
+void ChunkManager::DecrementRefCount(
+    const std::vector<std::string>& chunk_handles) {
   std::unique_lock<std::shared_mutex> lock(mtx_);
-  for (const auto& chunk_handle : handles) {
+  for (const auto& chunk_handle : chunk_handles) {
     auto it = chunk_ref_counts_.find(chunk_handle);
 
     if (it == chunk_ref_counts_.end() || it->second <= 0) {
@@ -65,9 +66,10 @@ void ChunkManager::DecrementRefCount(const std::vector<std::string>& handles) {
   }
 }
 
-void ChunkManager::IncrementRefCount(const std::vector<std::string>& handles) {
+void ChunkManager::IncrementRefCount(
+    const std::vector<std::string>& chunk_handles) {
   std::unique_lock<std::shared_mutex> lock(mtx_);
-  for (const auto& chunk_handle : handles) {
+  for (const auto& chunk_handle : chunk_handles) {
     if (!chunk_replica_map_.count(chunk_handle)) {
       continue;
     }
@@ -110,17 +112,18 @@ std::optional<LeaseInfo> ChunkManager::GetLease(
 }
 
 void ChunkManager::RestoreChunk(
-    const std::string& handle, const std::vector<std::string>& chosen_servers) {
+    const std::string& chunk_handle,
+    const std::vector<std::string>& chosen_servers) {
   // the handle and chosen_servers already exists
   std::unique_lock<std::shared_mutex> lock(mtx_);
 
-  chunk_replica_map_[handle] = chosen_servers;
+  chunk_replica_map_[chunk_handle] = chosen_servers;
 
-  chunk_ref_counts_[handle] = 1;
-  if (handle.starts_with("ch-")) {
+  chunk_ref_counts_[chunk_handle] = 1;
+  if (chunk_handle.starts_with("ch-")) {
     uint64_t id = 0;
-    const char* start = handle.data() + 3;
-    const char* end = handle.data() + handle.size();
+    const char* start = chunk_handle.data() + 3;
+    const char* end = chunk_handle.data() + chunk_handle.size();
 
     // std::from_chars 不會拋出例外，而是透過回傳的 errc 來表示狀態
     auto [ptr, ec] = std::from_chars(start, end, id);
@@ -137,9 +140,9 @@ void ChunkManager::RestoreChunk(
 }
 
 void ChunkManager::MarkSnapshotPending(
-    const std::vector<std::string>& handles) {
+    const std::vector<std::string>& chunk_handles) {
   std::unique_lock<std::shared_mutex> lock(mtx_);
-  for (const auto& handle : handles) {
+  for (const auto& handle : chunk_handles) {
     snapshot_pending_chunks_.insert(handle);
   }
 }

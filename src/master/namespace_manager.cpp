@@ -112,7 +112,7 @@ bool NamespaceManager::DeleteNode(const std::string& path, uint64_t timestamp) {
 std::vector<std::string> NamespaceManager::SweepTrash(
     uint64_t current_timestamp, uint64_t ttl_seconds) {
   std::unique_lock<std::shared_mutex> lock(tree_mtx_);
-  std::vector<std::string> orphan_chunks;
+  std::vector<std::string> orphan_chunk_handles;
 
   // 只要佇列不為空，且最前端的檔案已經過期
   while (!trash_queue_.empty()) {
@@ -138,7 +138,7 @@ std::vector<std::string> NamespaceManager::SweepTrash(
     if (it != parent->children.end()) {
       // Extract all chunk handles before permanent deletion
       for (const std::string& chunk_handle : it->second->chunk_handles) {
-        orphan_chunks.push_back(chunk_handle);
+        orphan_chunk_handles.push_back(chunk_handle);
       }
 
       // Permanently destroy the MetadataNode and reclaim RAM
@@ -147,7 +147,7 @@ std::vector<std::string> NamespaceManager::SweepTrash(
     }
   }
 
-  return orphan_chunks;
+  return orphan_chunk_handles;
 }
 
 uint64_t NamespaceManager::GetNextTrashExpiryTime(uint64_t ttl_seconds) {
