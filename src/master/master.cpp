@@ -534,16 +534,11 @@ void Master::SweepOnce() {
                             "There is no server alive");
     }
 
-    size_t chosen_idx = 0;
-    {
-      std::random_device rd;
-      std::mt19937 gen(rd());
-      std::uniform_int_distribution<size_t> dist(0, alive_servers.size() - 1);
-      chosen_idx = dist(gen);
-    }
+    size_t chosen_chunk_server_idx =
+        utils::GetIndexAtRandom(alive_servers.size() - 1);
 
-    chosen_primary = alive_servers[chosen_idx];
-    alive_servers.erase(alive_servers.begin() + chosen_idx);
+    chosen_primary = alive_servers[chosen_chunk_server_idx];
+    alive_servers.erase(alive_servers.begin() + chosen_chunk_server_idx);
     secondaries = std::move(alive_servers);
     needs_new_lease = true;
 

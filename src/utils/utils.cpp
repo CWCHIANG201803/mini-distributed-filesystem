@@ -34,4 +34,12 @@ std::chrono::seconds UpdateSleepDuration(uint64_t next_expiry,
   return sleep_duration;
 }
 
+size_t GetIndexAtRandom(int counts) {
+  if (counts <= 0) return 0;
+  std::random_device rd;
+  std::mt19937 gen(rd());
+  std::uniform_int_distribution<size_t> dist(0, counts - 1);
+  return dist(gen);
+}
+
 }  // namespace mini_fs::utils
