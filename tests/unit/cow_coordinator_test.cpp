@@ -42,6 +42,8 @@ class CoWCoordinatorTest : public ::testing::Test {
     lease.expiration_time =
         time_engine_->GetProvider()() + std::chrono::seconds(10);
     chunk_manager_.UpdateLease(old_handle, lease);
+    Logger::enable_debug = false;
+    Logger::enable_info = false;
   }
 
   void TearDown() override {
@@ -134,71 +136,12 @@ TEST_F(CoWCoordinatorTest, SuccessfulCloneFlow) {
   EXPECT_EQ(cow_future.get(), allocated_new_handle);
 }
 
-// ============================================================================
-// Test 2: 併發防禦 (多個 Client 同時存取同一個 Pending Chunk)
-// ============================================================================
-TEST_F(CoWCoordinatorTest, ConcurrentRequestsDeduplication) {
-  const std::string file_name = "abc.txt";
-  const int chunk_index = 0;
-  std::string old_handle = "ch-1000";
-  constexpr size_t kReplicaCount = 3;  // 對應 SetUp() 裡註冊的 Replica 數量
-
-  std::mutex mock_mtx;
-  std::string allocated_new_handle;
-  std::vector<std::string> called_targets;
-  std::promise<void> all_rpcs_sent_promise;
-  auto all_rpcs_sent_future = all_rpcs_sent_promise.get_future();
-
-  // 🌟 嚴格斷言：3 個 Client 併發等待，仍只觸發一輪 CoW（每台 Replica 各收 1
-  // 次）
-  EXPECT_CALL(*mock_comm_, CloneChunk(_, _, _, _))
-      .Times(kReplicaCount)
-      .WillRepeatedly([&](::grpc::ClientContext*, const std::string& target_ip,
-                          const ::mini_fs::CloneChunkRequest& req,
-                          ::mini_fs::CloneChunkReply* reply) {
-        reply->set_success(true);
-        std::lock_guard<std::mutex> lock(mock_mtx);
-        if (allocated_new_handle.empty()) {
-          allocated_new_handle = req.new_chunk_handle();
-        } else {
-          // 確保所有 Replica 收到的都是同一個 new_handle
-          EXPECT_EQ(allocated_new_handle, req.new_chunk_handle());
-        }
-        called_targets.push_back(target_ip);
-        if (called_targets.size() == kReplicaCount) {
-          all_rpcs_sent_promise.set_value();
-        }
-        return ::grpc::Status::OK;
-      });
-
-  auto future1 =
-      cow_coordinator_->WaitForClone(file_name, chunk_index, old_handle);
-  auto future2 =
-      cow_coordinator_->WaitForClone(file_name, chunk_index, old_handle);
-  auto future3 =
-      cow_coordinator_->WaitForClone(file_name, chunk_index, old_handle);
-
-  time_engine_->Advance(std::chrono::seconds(15));
-
-  // 等待 3 台 Replica 的 RPC 全部發射完畢
-  ASSERT_EQ(all_rpcs_sent_future.wait_for(std::chrono::seconds(2)),
-            std::future_status::ready);
-
-  // 逐一模擬各台 Replica 回報完成
-  for (const auto& ip : called_targets) {
-    cow_coordinator_->OnReportCloneComplete(allocated_new_handle, ip, true);
-  }
-
-  EXPECT_EQ(future1.get(), allocated_new_handle);
-  EXPECT_EQ(future2.get(), allocated_new_handle);
-  EXPECT_EQ(future3.get(), allocated_new_handle);
-}
-
 TEST_F(CoWCoordinatorTest, WaitForClone_DeduplicatesSameFileAndChunkIndex) {
-  const std::vector<std::string> replicas = {
-      "192.168.0.101:50051", "192.168.0.102:50051", "192.168.0.103:50051"};
-  const std::string old_handle = chunk_manager_.AllocateNewChunk(replicas);
-  ASSERT_FALSE(old_handle.empty());
+  const std::string file_name = "/a.txt";
+  constexpr int32_t kChunkIndex = 0;
+  const std::string old_handle = "ch-1000";  // SetUp() 已掛上 10 秒舊 Lease
+  const std::vector<std::string> expected_ips = {
+      "192.168.1.100", "192.168.1.101", "192.168.1.102"};
 
   struct Capture {
     std::mutex mtx;
@@ -210,36 +153,50 @@ TEST_F(CoWCoordinatorTest, WaitForClone_DeduplicatesSameFileAndChunkIndex) {
   auto capture = std::make_shared<Capture>();
   auto dispatched_future = capture->all_dispatched.get_future();
 
-  EXPECT_CALL(*mock_comm_,
-              CloneChunk(testing::_, testing::_, testing::_, testing::_))
-      .Times(replicas.size())
-      .WillRepeatedly([capture, old_handle, expected_count = replicas.size()](
-                          grpc::ClientContext*, const std::string& target_ip,
-                          const mini_fs::CloneChunkRequest& req,
-                          mini_fs::CloneChunkReply* reply) {
-        EXPECT_EQ(req.original_chunk_handle(), old_handle);
-        reply->set_success(true);
+  // 嚴格斷言：3 個 Client 併發請求同檔同 chunk，只會觸發一輪 CoW (3 次 RPC)
+  EXPECT_CALL(*mock_comm_, CloneChunk(_, _, _, _))
+      .Times(expected_ips.size())
+      .WillRepeatedly(
+          [capture, old_handle, expected_count = expected_ips.size()](
+              ::grpc::ClientContext*, const std::string& target_ip,
+              const ::mini_fs::CloneChunkRequest& req,
+              ::mini_fs::CloneChunkReply* reply) {
+            EXPECT_EQ(req.original_chunk_handle(), old_handle);
+            reply->set_success(true);
 
-        std::lock_guard<std::mutex> lock(capture->mtx);
-        if (capture->new_handle.empty()) {
-          capture->new_handle = req.new_chunk_handle();
-        } else {
-          EXPECT_EQ(capture->new_handle, req.new_chunk_handle());
-        }
-        capture->called_targets.insert(target_ip);
-        // let the last called replica server trigger the promise
-        if (!capture->signaled &&
-            capture->called_targets.size() == expected_count) {
-          capture->signaled = true;
-          capture->all_dispatched.set_value();
-        }
-        return grpc::Status::OK;
-      });
+            std::lock_guard<std::mutex> lock(capture->mtx);
+            if (capture->new_handle.empty()) {
+              capture->new_handle = req.new_chunk_handle();
+            } else {
+              EXPECT_EQ(capture->new_handle, req.new_chunk_handle());
+            }
+            capture->called_targets.insert(target_ip);
+            if (!capture->signaled &&
+                capture->called_targets.size() == expected_count) {
+              capture->signaled = true;
+              capture->all_dispatched.set_value();
+            }
+            return ::grpc::Status::OK;
+          });
 
-  // 連續對同一個 (filename, chunk_index) 觸發兩次 CoW
-  auto future1 = cow_coordinator_->WaitForClone(
-      "/a.txt", 0, old_handle);  // CloneChunk is called
-  auto future2 = cow_coordinator_->WaitForClone("/a.txt", 0, old_handle);
+  // 1. 3 個 Client 同時對同一個 (filename, chunk_index) 發起 CoW
+  auto future1 =
+      cow_coordinator_->WaitForClone(file_name, kChunkIndex, old_handle);
+  auto future2 =
+      cow_coordinator_->WaitForClone(file_name, kChunkIndex, old_handle);
+  auto future3 =
+      cow_coordinator_->WaitForClone(file_name, kChunkIndex, old_handle);
+
+  // 2. 舊 Lease 尚未過期前，所有 Client 皆應掛起等待
+  EXPECT_EQ(future1.wait_for(std::chrono::milliseconds(10)),
+            std::future_status::timeout);
+  EXPECT_EQ(future2.wait_for(std::chrono::milliseconds(10)),
+            std::future_status::timeout);
+  EXPECT_EQ(future3.wait_for(std::chrono::milliseconds(10)),
+            std::future_status::timeout);
+
+  // 3. 推進時間超越 10 秒 Lease，喚醒協程並派發 CloneChunk RPC
+  time_engine_->Advance(std::chrono::seconds(15));
 
   ASSERT_EQ(dispatched_future.wait_for(std::chrono::seconds(2)),
             std::future_status::ready);
@@ -249,21 +206,29 @@ TEST_F(CoWCoordinatorTest, WaitForClone_DeduplicatesSameFileAndChunkIndex) {
   {
     std::lock_guard<std::mutex> lock(capture->mtx);
     new_handle = capture->new_handle;
+    for (const auto& ip : expected_ips) {
+      EXPECT_EQ(capture->called_targets.count(ip), 1);
+    }
   }
   ASSERT_FALSE(new_handle.empty());
   EXPECT_NE(new_handle, old_handle);
 
-  for (const auto& ip : replicas) {
+  // 4. 模擬 3 台 Replica 回報複製完成
+  for (const auto& ip : expected_ips) {
     cow_coordinator_->OnReportCloneComplete(new_handle, ip, true);
   }
 
+  // 5. 3 個 Client 應同時甦醒並取得相同的 new_handle
   ASSERT_EQ(future1.wait_for(std::chrono::seconds(2)),
             std::future_status::ready);
   ASSERT_EQ(future2.wait_for(std::chrono::seconds(2)),
             std::future_status::ready);
+  ASSERT_EQ(future3.wait_for(std::chrono::seconds(2)),
+            std::future_status::ready);
 
   EXPECT_EQ(future1.get(), new_handle);
   EXPECT_EQ(future2.get(), new_handle);
+  EXPECT_EQ(future3.get(), new_handle);
 }
 
 TEST_F(CoWCoordinatorTest,
