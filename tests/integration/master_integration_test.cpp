@@ -759,4 +759,88 @@ TEST_F(MasterIntegrationTest,
   ASSERT_NE(snap1_handle, snap2_handle);
 }
 
+TEST_F(MasterIntegrationTest, CoWFailsFastOnReplicaErrorAndRecoversOnRetry) {
+  const std::vector<std::string> expected_ips = {
+      "192.168.0.101:50051", "192.168.0.102:50051", "192.168.0.103:50051"};
+  RegisterFakeChunkServers(3);
+
+  const std::string original = "/docs/original.txt";
+  const std::string snap1 = "/docs/snap1.txt";
+
+  CreateFakeFile(original);
+
+  mini_fs::GetChunkLocationReply rep;
+  GetChunkLocationOrFail(original, 0, &rep);
+
+  std::string old_handle = rep.chunk_handle();
+
+  CreateSnapshotOrFail(original, snap1);
+
+  FastForwardTime(
+      std::chrono::seconds(mini_fs::constants::master::LEASE_TTL_SECONDS + 1));
+
+  RegisterFakeChunkServers(3);
+
+  auto fail_capture = ExpectCloneChunkFanOut(old_handle, 3);
+  auto fut_fail = GetChunkLocationAsync(snap1);
+
+  const std::string failed_handle = fail_capture->WaitForDispatchedHandle();
+  ASSERT_FALSE(failed_handle.empty());
+  EXPECT_NE(failed_handle, old_handle);
+
+  ReportCloneCompleteOrFail(expected_ips[0], failed_handle, true);
+  ReportCloneCompleteOrFail(expected_ips[1], failed_handle, false);
+
+  ASSERT_EQ(fut_fail.wait_for(std::chrono::seconds(2)),
+            std::future_status::ready);
+  auto res_fail = fut_fail.get();
+
+  EXPECT_FALSE(res_fail.status.ok());
+  EXPECT_TRUE(res_fail.reply.chunk_handle().empty());
+
+  {
+    ::grpc::ServerContext hb_ctx;
+    mini_fs::HeartbeatRequest hb_req;
+    mini_fs::HeartbeatReply hb_rep;
+    hb_req.set_chunkserver_id(expected_ips[0]);
+    auto hb_status = master_->SendHeartbeat(&hb_ctx, &hb_req, &hb_rep);
+    ASSERT_TRUE(hb_status.ok());
+    EXPECT_THAT(hb_rep.orphan_chunks(), testing::ElementsAre(failed_handle));
+  }
+
+  testing::Mock::VerifyAndClearExpectations(mock_comm_);
+
+  auto retry_capture = ExpectCloneChunkFanOut(old_handle, 3);
+  auto fut_retry = GetChunkLocationAsync(snap1);
+
+  const std::string retry_handle = retry_capture->WaitForDispatchedHandle();
+
+  EXPECT_NE(retry_handle, old_handle);
+  EXPECT_NE(retry_handle, failed_handle);
+
+  for (const auto& ip : expected_ips) {
+    ReportCloneCompleteOrFail(ip, retry_handle, true);
+  }
+
+  ASSERT_EQ(fut_retry.wait_for(std::chrono::seconds(2)),
+            std::future_status::ready);
+  auto res_retry = fut_retry.get();
+  ASSERT_TRUE(res_retry.status.ok());
+  EXPECT_EQ(res_retry.reply.chunk_handle(), retry_handle);
+
+  testing::Mock::VerifyAndClearExpectations(mock_comm_);
+
+  EXPECT_CALL(*mock_comm_,
+              CloneChunk(testing::_, testing::_, testing::_, testing::_))
+      .Times(0);
+
+  mini_fs::GetChunkLocationReply orig_rep;
+  GetChunkLocationOrFail(original, 0, &orig_rep);
+  EXPECT_EQ(orig_rep.chunk_handle(), old_handle);
+
+  mini_fs::GetChunkLocationReply snap1_rep;
+  GetChunkLocationOrFail(snap1, 0, &snap1_rep);
+  EXPECT_EQ(snap1_rep.chunk_handle(), retry_handle);
+}
+
 }  // namespace mini_fs
